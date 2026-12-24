@@ -598,9 +598,19 @@ final class Player {
                 off += n;
                 written += n / frame;
             }
-            t.stop();
+            // stop() は再生位置が 0 に戻ることがあるので使わない。後ろに無音を足して最後まで押し出し、
+            // 声の終わりの位置まで進むのを待つ
+            long end2 = written;
+            int tail = Math.max(t.getBufferSizeInFrames(), w.rate / 5);
+            for (int sent = 0; sent < tail && alive(my); ) {
+                if (!allowed(t.getRoutedDevice())) return "route";
+                int n = t.write(silence, 0, chunk);
+                if (n < 0) return "tts";
+                if (n == 0) Thread.sleep(10);
+                sent += n / frame;
+            }
             long limit = System.currentTimeMillis() + 2000;
-            while (alive(my) && t.getPlaybackHeadPosition() < written && System.currentTimeMillis() < limit) {
+            while (alive(my) && t.getPlaybackHeadPosition() < end2 && System.currentTimeMillis() < limit) {
                 AudioDeviceInfo d = t.getRoutedDevice();
                 if (d != null && !allowed(d)) return "route";
                 Thread.sleep(20);
