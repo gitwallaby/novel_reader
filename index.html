@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>小説を聴く</title>
+<style>
+:root{--bg:#11131f;--panel:#1b1e2e;--fg:#e8e9f0;--sub:#9a9db3;--ac:#2dd4bf;--line:#2c3046}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+body{display:flex;flex-direction:column;
+  padding:var(--safe-area-inset-top,env(safe-area-inset-top,0px)) 0 var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
+header{padding:10px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:1.1rem;margin:0;min-height:1.4em}
+#author{color:var(--sub);font-size:.85rem;min-height:1.2em}
+.row{display:flex;gap:8px;align-items:center}
+.grow{flex:1;min-width:0}
+main{flex:1;overflow:auto;padding:16px;font-size:1.15rem;line-height:1.95}
+main p{margin:0 0 .6em;border-left:3px solid transparent;padding-left:8px}
+main p.now{border-color:var(--ac);background:var(--panel)}
+footer{padding:10px 12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+button,select,input{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:6px 10px}
+button{cursor:pointer;white-space:nowrap}
+button.main{background:var(--ac);color:#06201c;border-color:var(--ac);font-weight:700}
+button[aria-pressed="true"]{border-color:var(--ac);color:var(--ac)}
+#settings{overflow:auto;max-height:55vh;display:flex;flex-direction:column;gap:12px;padding:12px 16px;border-top:1px solid var(--line)}
+[hidden]{display:none!important}
+#msg{color:#fbbf24;font-size:.9rem;padding:0 16px}
+#msg:empty{display:none}
+label{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.small{color:var(--sub);font-size:.8rem}
+pre{white-space:pre-wrap;font:inherit;margin:8px 0 0}
+a{color:var(--ac)}
+body.nv-hide h1,body.nv-hide #author,body.nv-hide #page{visibility:hidden}
+body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
+</style>
+</head>
+<body>
+<script>try{if(localStorage.getItem("nv_hide")==="1")document.body.classList.add("nv-hide");}catch(e){}</script>
+<header>
+  <h1 id="title"></h1>
+  <div id="author"></div>
+  <div class="row"><select id="toc" class="grow" aria-label="目次" hidden></select><span id="pos" class="small"></span></div>
+</header>
+<main id="page"></main>
+<div id="msg" role="status"></div>
+<section id="settings" hidden>
+  <div id="outs" aria-label="出力先"></div>
+  <label>1ページの文の数 <select id="size"></select></label>
+  <label>速さ <span class="row"><input id="rate" type="range" min="0.6" max="2" step="0.1"><span id="rateText"></span></span></label>
+  <div id="work" class="row"><input id="url" class="grow" type="url" aria-label="青空文庫のXHTMLのアドレス"><button id="load">読み込む</button></div>
+  <details id="about"><summary>作品の情報</summary><pre id="info" class="small"></pre></details>
+  <div class="row small"><a class="grow" href="https://www.aozora.gr.jp/">青空文庫</a><span id="ver"></span></div>
+</section>
+<footer>
+  <div class="row"><button id="prev" class="grow">前のページ</button><button id="play" class="grow main">再生</button><button id="next" class="grow">次のページ</button></div>
+  <div class="row"><button id="hide" class="grow" aria-pressed="false">文字を隠す</button><button id="gear" class="grow" aria-expanded="false">設定</button></div>
+</footer>
+<script src="aozora.js"></script>
+<script>
+(function(){
+  "use strict";
+  var VER = "202612242033";
+  var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
+  var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
+  var $ = function(id){ return document.getElementById(id); };
+  var get = function(k, d){ try{ var v = localStorage.getItem(k); return v === null ? d : v; }catch(e){ return d; } };
+  var set = function(k, v){ try{ localStorage.setItem(k, v); }catch(e){} };
+  var work = null, st = { chapter:0, sentence:0, playing:false, reason:"" };
+  var size = +get("nv_size", "3") || 3, rate = +get("nv_rate", "1") || 1, hide = get("nv_hide", "0") === "1";
+  var REASON = { no_output:"鳴らせる出力先がありません", route:"出力先が変わったので止めました", tts:"端末の読み上げを使えません", focus:"ほかの音を使っているので始められません" };
+
+  function msg(t){ $("msg").textContent = t || ""; }
+  function el(tag, text, cls){ var e = document.createElement(tag); if(text !== undefined) e.textContent = text; if(cls) e.className = cls; return e; }
+  function opts(){ return { pageSize:size, rate:rate, hidden:hide }; }
+
+  function render(){
+    $("play").textContent = st.playing ? "一時停止" : "再生";
+    var page = $("page"); page.textContent = "";
+    if(!work){ $("pos").textContent = ""; return; }
+    var c = work.chapters[st.chapter] || work.chapters[0];
+    var start = st.sentence - st.sentence % size;
+    $("pos").textContent = (start / size + 1) + " / " + Math.ceil(c.sentences.length / size);
+    if($("toc").selectedIndex !== st.chapter) $("toc").selectedIndex = st.chapter;
+    /* 隠している間は、本文を画面の中に置かない */
+    if(hide) return;
+    for(var i = start; i < Math.min(start + size, c.sentences.length); i++){
+      page.appendChild(el("p", c.sentences[i].s, i === st.sentence ? "now" : ""));
+    }
+  }
+
+  function apply(s){
+    if(!s || !work || s.key !== work.key) return;
+    var changed = s.reason !== st.reason || s.playing !== st.playing;
+    st = s;
+    if(changed){
+      msg(s.playing ? "" : (REASON[s.reason] || ""));
+      if(!s.playing && s.reason === "no_output") openSettings(true);
+    }
+    render();
+  }
+
+  function call(name, arg){
+    if(!Nv) return Promise.resolve();
+    return Nv[name](arg || {}).then(function(s){ if(s && s.key !== undefined){ if(name === "play") st.reason = ""; apply(s); } }, function(){ msg("操作できませんでした"); });
+  }
+
+  function open(url){
+    if(!Nv){ msg("アプリで開いてください"); return; }
+    msg("読み込んでいます");
+    return Nv.fetch({ url:url }).then(function(r){
+      var w = Aozora.parse(r.html);
+      w.key = url;
+      return Nv.open({
+        key:url, title:w.title, pageSize:size, rate:rate, hidden:hide,
+        chapters:w.chapters.map(function(c){ return { title:c.title, say:c.sentences.map(function(x){ return x.r; }) }; })
+      }).then(function(s){
+        work = w; set("nv_url", url);
+        $("title").textContent = w.title;
+        $("author").textContent = [w.author, w.translator].filter(Boolean).join(" / ");
+        $("info").textContent = w.info;
+        var toc = $("toc"); toc.textContent = "";
+        w.chapters.forEach(function(c, i){ toc.appendChild(el("option", c.title || String(i + 1))); });
+        toc.hidden = w.chapters.length < 2;
+        st = { chapter:0, sentence:0, playing:false, reason:"" };
+        msg("");
+        apply(s);
+      });
+    }).catch(function(){ msg("読み込めません"); });
+  }
+
+  var KIND = { wired:"有線イヤホン", bt:"Bluetooth", usb:"USB" };
+  function showOutputs(r){
+    var box = $("outs"); box.textContent = "";
+    ((r && r.list) || []).forEach(function(o){
+      var lab = el("label"), name = KIND[o.kind] + (o.name ? " " + o.name : "") + (o.connected ? "(接続中)" : "");
+      var b = el("button", o.allowed ? "鳴らす" : "鳴らさない");
+      b.setAttribute("aria-pressed", o.allowed ? "true" : "false");
+      b.setAttribute("aria-label", name + " " + b.textContent);
+      b.onclick = function(){ Nv.setOutput({ key:o.key, allowed:!o.allowed }).then(showOutputs); };
+      lab.appendChild(el("span", name)); lab.appendChild(b); box.appendChild(lab);
+    });
+  }
+  function refreshOutputs(){ if(Nv) Nv.outputs().then(showOutputs); }
+
+  function openSettings(on){
+    $("settings").hidden = !on;
+    $("gear").setAttribute("aria-expanded", on ? "true" : "false");
+    if(on) refreshOutputs();
+  }
+  function setHide(on){
+    hide = on; set("nv_hide", on ? "1" : "0");
+    document.body.classList.toggle("nv-hide", on);
+    $("hide").setAttribute("aria-pressed", on ? "true" : "false");
+    render();
+  }
+
+  for(var n = 1; n <= 6; n++){ var o = el("option", String(n)); o.value = n; $("size").appendChild(o); }
+  $("size").value = size; $("rate").value = rate; $("rateText").textContent = rate.toFixed(1); $("ver").textContent = "版 " + VER;
+  $("url").value = get("nv_url", DEFAULT_URL);
+  setHide(hide);
+
+  $("play").onclick = function(){ call(st.playing ? "pause" : "play"); };
+  $("prev").onclick = function(){ call("prevPage"); };
+  $("next").onclick = function(){ call("nextPage"); };
+  $("hide").onclick = function(){ setHide(!hide); call("options", opts()); };
+  $("gear").onclick = function(){ openSettings($("settings").hidden); };
+  $("size").onchange = function(){ size = +this.value; set("nv_size", size); call("options", opts()); render(); };
+  $("rate").oninput = function(){ $("rateText").textContent = (+this.value).toFixed(1); };
+  $("rate").onchange = function(){ rate = +this.value; set("nv_rate", rate); call("options", opts()); };
+  $("toc").onchange = function(){ call("jump", { chapter:this.selectedIndex, sentence:0 }); };
+  $("load").onclick = function(){ open($("url").value.trim()); };
+
+  if(Nv){
+    Nv.addListener("state", apply);
+    Nv.addListener("outputs", showOutputs);
+    document.addEventListener("visibilitychange", function(){ if(!document.hidden){ call("status"); if(!$("settings").hidden) refreshOutputs(); } });
+    if(get("nv_url", "")) open(get("nv_url", ""));
+    else openSettings(true);
+  } else msg("アプリで開いてください");
+})();
+</script>
+</body>
+</html>

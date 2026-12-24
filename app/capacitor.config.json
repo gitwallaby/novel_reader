@@ -1,0 +1,7 @@
+{
+  "appId": "com.gitwallaby.novelreader",
+  "appName": "小説を聴く",
+  "webDir": "www",
+  "backgroundColor": "#11131f",
+  "plugins": { "SystemBars": { "style": "DARK" } }
+}

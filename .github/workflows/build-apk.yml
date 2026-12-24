@@ -1,0 +1,233 @@
+name: APKを作る
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: コードを取ってくる
+        id: checkout
+        uses: actions/checkout@v4
+
+      - name: Node を用意する
+        id: node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Java を用意する
+        id: java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # 12/18: 初期値の packages は『tools platform-tools』だが、今の Android SDK には『tools』が無く、
+      # 『Failed to find package 'tools'』で止まっていた。platform-tools だけを入れる(Android の部品の残りは Gradle が自分で取る)。
+      - name: Android の部品を用意する
+        id: sdk
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Android の部品の状態を見る(診断用)
+        id: sdkcheck
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME:-未設定}"
+            echo "--- sdkmanager --list_installed ---"
+            if command -v sdkmanager >/dev/null 2>&1; then sdkmanager --list_installed 2>&1 | head -40; else echo "sdkmanager が見つかりません"; fi
+          } > "$RUNNER_TEMP/sdk_state.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/sdk_state.txt"
+
+      - name: 版を読む
+        id: ver
+        shell: bash
+        run: |
+          PAGE=$(grep -o 'var VER = "[0-9]*"' index.html | grep -o '[0-9]*')
+          echo "page=$PAGE" >> "$GITHUB_OUTPUT"
+
+      - name: 本物の作品で分け方を確かめる
+        id: parse
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pc" && cd "$RUNNER_TEMP/pc"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund jsdom@26 > /dev/null
+          NODE_PATH="$RUNNER_TEMP/pc/node_modules" node "$GITHUB_WORKSPACE/tools/parse_check.js" | tee "$RUNNER_TEMP/parse.txt"
+
+      - name: 署名の鍵を用意する
+        id: key
+        shell: bash
+        env:
+          NR_KEYSTORE_B64: ${{ secrets.NR_KEYSTORE_B64 }}
+          NR_KEYSTORE_PASSWORD: ${{ secrets.NR_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$NR_KEYSTORE_B64" ] || [ -z "$NR_KEYSTORE_PASSWORD" ]; then
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+            echo "鍵が未登録です。仮の鍵(デバッグ)で作ります。"
+            exit 0
+          fi
+          KS="$RUNNER_TEMP/nr_signing.p12"
+          printf '%s' "$NR_KEYSTORE_B64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          if ! keytool -list -keystore "$KS" -storetype PKCS12 -storepass:env NR_KEYSTORE_PASSWORD -alias novelreader > "$RUNNER_TEMP/ks_list.txt" 2>&1; then
+            echo "signed=broken" >> "$GITHUB_OUTPUT"
+            echo "登録された鍵を読めませんでした(鍵の中身かパスワードの貼り間違い)。"
+            sed 's/^/  /' "$RUNNER_TEMP/ks_list.txt" | head -5
+            exit 1
+          fi
+          SHA1=$(keytool -list -v -keystore "$KS" -storetype PKCS12 -storepass:env NR_KEYSTORE_PASSWORD -alias novelreader | grep 'SHA1:' | head -1 | sed 's/.*SHA1: *//')
+          SHA256=$(keytool -list -v -keystore "$KS" -storetype PKCS12 -storepass:env NR_KEYSTORE_PASSWORD -alias novelreader | grep 'SHA256:' | head -1 | sed 's/.*SHA256: *//')
+          echo "NR_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+          echo "sha1=$SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: 最新のページをアプリに入れる
+        id: sync
+        shell: bash
+        working-directory: app
+        run: |
+          npm ci
+          mkdir -p www
+          cp ../index.html ../aozora.js www/
+          npx cap sync android
+
+      - name: APKを作る
+        id: build
+        shell: bash
+        working-directory: app/android
+        env:
+          NR_KEYSTORE_PASSWORD: ${{ secrets.NR_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -PnrVersionCode=${{ github.run_number }} \
+            -PnrVersionName=${{ steps.ver.outputs.page }} 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: APKに名前をつける
+        id: name
+        shell: bash
+        run: |
+          SRC=$(ls app/android/app/build/outputs/apk/release/*.apk | head -1)
+          NAME="novel_reader_app_${{ steps.ver.outputs.page }}_${{ github.run_number }}.apk"
+          cp "$SRC" "$NAME"
+          echo "apk=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: 署名を確かめる
+        id: verify
+        shell: bash
+        run: |
+          AS=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$AS" ]; then echo "apksigner が見つかりません(確認だけ飛ばします)"; exit 0; fi
+          "$AS" verify --print-certs "${{ steps.name.outputs.apk }}" | tee apksigner.txt
+
+      # 固定の鍵がまだ無いときは Releases(公開の置き場)には付けず、この実行の画面に試作として置くだけ
+      - name: 試作を置く(鍵が未登録のとき)
+        if: steps.key.outputs.signed != 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-debug
+          path: ${{ steps.name.outputs.apk }}
+          retention-days: 7
+
+      - name: Releases に付ける
+        id: release
+        if: steps.key.outputs.signed == 'yes'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="apk-${{ steps.ver.outputs.page }}-${{ github.run_number }}"
+          SIG="固定の鍵で署名(更新はそのまま上書きできます)。署名の指紋 SHA-1: ${{ steps.key.outputs.sha1 }}"
+          gh release create "$TAG" "${{ steps.name.outputs.apk }}" \
+            --title "小説を聴く アプリ 版 ${{ steps.ver.outputs.page }}(ビルド ${{ github.run_number }})" \
+            --notes "画面の版 ${{ steps.ver.outputs.page }} を同梱した APK。$SIG 作品の本文は入っていません。"
+
+      - name: 結果の要約
+        if: always()
+        shell: bash
+        env:
+          O_CHECKOUT: ${{ steps.checkout.outcome }}
+          O_NODE: ${{ steps.node.outcome }}
+          O_JAVA: ${{ steps.java.outcome }}
+          O_SDK: ${{ steps.sdk.outcome }}
+          O_VER: ${{ steps.ver.outcome }}
+          O_KEY: ${{ steps.key.outcome }}
+          O_SYNC: ${{ steps.sync.outcome }}
+          O_BUILD: ${{ steps.build.outcome }}
+          O_NAME: ${{ steps.name.outcome }}
+          O_VERIFY: ${{ steps.verify.outcome }}
+          O_REL: ${{ steps.release.outcome }}
+          SIGNED: ${{ steps.key.outputs.signed }}
+          SHA1: ${{ steps.key.outputs.sha1 }}
+          SHA256: ${{ steps.key.outputs.sha256 }}
+          APK: ${{ steps.name.outputs.apk }}
+        run: |
+          mark() { case "$1" in success) echo "✅ 成功";; failure) echo "❌ 失敗";; skipped) echo "⏭ 飛ばした(前の段階で止まった)";; *) echo "$1";; esac; }
+          {
+            echo "## APKを作った結果"
+            echo ""
+            if [ "$O_REL" = "success" ]; then echo "### ✅ できました: \`$APK\`(Releases に付きました)"; elif [ "$O_BUILD" = "success" ] && [ "$SIGNED" != "yes" ]; then echo "### ✅ 試作はできました(固定の鍵が未登録なので Releases には付けていません)"; else echo "### ❌ 途中で止まりました(下の ❌ の段階を、この画面の写真で司令塔に送ってください)"; fi
+            echo ""
+            echo "| 段階 | 結果 |"
+            echo "|---|---|"
+            echo "| コードを取ってくる | $(mark "$O_CHECKOUT") |"
+            echo "| Node を用意する | $(mark "$O_NODE") |"
+            echo "| Java を用意する | $(mark "$O_JAVA") |"
+            echo "| Android の部品を用意する | $(mark "$O_SDK") |"
+            echo "| 版を読む | $(mark "$O_VER") |"
+            echo "| 署名の鍵を用意する | $(mark "$O_KEY") |"
+            echo "| ページをアプリに入れる | $(mark "$O_SYNC") |"
+            echo "| APKを作る | $(mark "$O_BUILD") |"
+            echo "| APKに名前をつける | $(mark "$O_NAME") |"
+            echo "| 署名を確かめる | $(mark "$O_VERIFY") |"
+            echo "| Releases に付ける | $(mark "$O_REL") |"
+            echo ""
+            FIRST=""
+            for pair in "コードを取ってくる:$O_CHECKOUT" "Node を用意する:$O_NODE" "Java を用意する:$O_JAVA" "Android の部品を用意する:$O_SDK" "版を読む:$O_VER" "署名の鍵を用意する:$O_KEY" "ページをアプリに入れる:$O_SYNC" "APKを作る:$O_BUILD" "APKに名前をつける:$O_NAME" "署名を確かめる:$O_VERIFY" "Releases に付ける:$O_REL"; do
+              if [ "${pair##*:}" = "failure" ] && [ -z "$FIRST" ]; then FIRST="${pair%:*}"; fi
+            done
+            if [ -n "$FIRST" ]; then
+              echo "**止まった段階: ${FIRST}**(この段階の詳しいログは、実行の画面で同じ名前の段階を開くと読めます)"
+              echo ""
+            fi
+            if [ -n "$FIRST" ] && [ "$O_BUILD" != "failure" ] && [ -f "$RUNNER_TEMP/sdk_state.txt" ]; then
+              echo "### Android の部品の状態(診断用)"
+              echo '```'
+              head -n 25 "$RUNNER_TEMP/sdk_state.txt" | cut -c1-200
+              echo '```'
+              echo ""
+            fi
+            case "$SIGNED" in
+              yes) echo "**署名: 固定の鍵**。指紋(SHA-1): \`$SHA1\`  "; echo "パッケージ名: \`com.gitwallaby.novelreader\`";;
+              broken) echo "**署名: 鍵を読めませんでした**(GitHub の Secrets の貼り間違いの可能性。鍵を作り直して登録し直してください)";;
+              *) echo "**署名: 仮の鍵(デバッグ)**。固定の鍵が未登録です。";;
+            esac
+            if [ "$O_BUILD" = "failure" ] && [ -f "$GITHUB_WORKSPACE/build.log" ]; then
+              echo ""
+              echo "### ビルドのエラー(最後の部分)"
+              echo '```'
+              grep -n -m1 -E 'FAILURE: Build failed|What went wrong' "$GITHUB_WORKSPACE/build.log" >/dev/null 2>&1 && grep -A12 -m1 'What went wrong' "$GITHUB_WORKSPACE/build.log" | cut -c1-300
+              echo '--- 最後の20行 ---'
+              tail -n 20 "$GITHUB_WORKSPACE/build.log" | cut -c1-300
+              echo '```'
+            fi
+            if [ -f "$RUNNER_TEMP/parse.txt" ]; then
+              echo ""
+              echo "### 本物の作品での分け方の確認"
+              echo '```'
+              cat "$RUNNER_TEMP/parse.txt"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

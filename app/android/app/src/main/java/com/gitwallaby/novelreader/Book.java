@@ -1,0 +1,114 @@
+package com.gitwallaby.novelreader;
+
+import java.util.List;
+
+/**
+ * 作品の中の現在地を進める計算だけ(Android に依存しない)。
+ * 話(chapter)ごとの文の並び。ページ=数文のまとまり。話の終わりの次は、次の話の最初。
+ */
+final class Book {
+    static final class Chapter {
+        final String title;
+        final String[] say;
+
+        Chapter(String title, String[] say) {
+            this.title = title;
+            this.say = say;
+        }
+    }
+
+    final String key;
+    final String title;
+    private final Chapter[] chapters;
+    int chapter = 0;
+    int sentence = 0;
+    int pageSize = 3;
+
+    Book(String key, String title, List<Chapter> list) {
+        this.key = key;
+        this.title = title;
+        this.chapters = list.toArray(new Chapter[0]);
+    }
+
+    int chapterCount() {
+        return chapters.length;
+    }
+
+    String chapterTitle() {
+        return chapters.length == 0 ? "" : chapters[chapter].title;
+    }
+
+    String current() {
+        if (chapters.length == 0 || sentence >= chapters[chapter].say.length) return "";
+        return chapters[chapter].say[sentence];
+    }
+
+    /** いまの文の次の文。無ければ null(現在地は変えない)。{話, 文} */
+    int[] following(int c, int s) {
+        if (chapters.length == 0) return null;
+        if (s + 1 < chapters[c].say.length) return new int[] { c, s + 1 };
+        for (int n = c + 1; n < chapters.length; n++) {
+            if (chapters[n].say.length > 0) return new int[] { n, 0 };
+        }
+        return null;
+    }
+
+    String sayAt(int c, int s) {
+        return chapters[c].say[s];
+    }
+
+    void moveTo(int c, int s) {
+        if (chapters.length == 0) return;
+        chapter = Math.max(0, Math.min(c, chapters.length - 1));
+        sentence = Math.max(0, Math.min(s, Math.max(0, chapters[chapter].say.length - 1)));
+    }
+
+    boolean advance() {
+        int[] n = following(chapter, sentence);
+        if (n == null) return false;
+        chapter = n[0];
+        sentence = n[1];
+        return true;
+    }
+
+    private int pageStart(int s) {
+        return s - s % Math.max(1, pageSize);
+    }
+
+    /** 次のページ。話の最後のページなら次の話の最初のページ */
+    boolean nextPage() {
+        if (chapters.length == 0) return false;
+        int n = pageStart(sentence) + Math.max(1, pageSize);
+        if (n < chapters[chapter].say.length) {
+            sentence = n;
+            return true;
+        }
+        for (int c = chapter + 1; c < chapters.length; c++) {
+            if (chapters[c].say.length > 0) {
+                chapter = c;
+                sentence = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 前のページ。話の最初のページなら前の話の最後のページ */
+    boolean prevPage() {
+        if (chapters.length == 0) return false;
+        int start = pageStart(sentence);
+        if (start > 0) {
+            sentence = start - Math.max(1, pageSize);
+            return true;
+        }
+        for (int c = chapter - 1; c >= 0; c--) {
+            if (chapters[c].say.length > 0) {
+                chapter = c;
+                sentence = pageStart(chapters[c].say.length - 1);
+                return true;
+            }
+        }
+        sentence = 0;
+        return true;
+    }
+}
