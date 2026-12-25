@@ -2,35 +2,74 @@ package com.gitwallaby.novelreader;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
-import com.getcapacitor.JSArray;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * 画面(index.html)と読み上げの本体をつなぐ部品。
- * fetch / open / play / pause / nextPage / prevPage / jump / options / status / outputs / setOutput
+ * fetch / open / resume / work / text / play / pause / nextPage / prevPage / jump / options / status / outputs / setOutput
+ * lists / learn / forget / mark / unmark / sleep / catchBack
  * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo
- * イベント: state, outputs, site(ページが開いた), siteLeave(戻るで閉じる)
+ * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる)
  */
 @CapacitorPlugin(name = "Nv")
 public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listener {
     private Player player;
     private SiteView site;
+    private Library library;
+    private OnBackPressedCallback back;
     private boolean askedNotif = false;
 
     @Override
     public void load() {
         player = Player.get(getContext());
         player.addListener(this);
+        library = new Library(books());
+        back = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                notifyListeners("back", new JSObject());
+            }
+        };
+        getActivity().getOnBackPressedDispatcher().addCallback(getActivity(), back);
+    }
+
+    private File books() {
+        return new File(getContext().getFilesDir(), "books");
+    }
+
+    private static boolean on(PluginCall call, String name) {
+        return Boolean.TRUE.equals(call.getBoolean(name, false));
+    }
+
+    /** 画面から毎回いっしょに届く、読み方の設定 */
+    private void prefer(PluginCall call) {
+        player.options(pageSize(call), rate(call), on(call, "hidden"));
+        player.talk(on(call, "talk"));
+    }
+
+    /** 作品を読み上げの側に置いて、頼まれた場所へ移り、頼まれていれば聴き始める */
+    private void start(PluginCall call, Book b, boolean resume) {
+        Book now = player.book();
+        boolean same = now != null && now.key.equals(b.key) && now.chapterCount() == b.chapterCount()
+                && (!b.web() || now.sentenceCount() == b.sentenceCount());
+        // 再生中に画面だけが作り直されたときは、読み上げを止めずに続ける
+        if (!same) player.load(b, pageSize(call), rate(call), resume);
+        else if (resume && !b.web() && !player.playing() && now.atEnd()) player.jump(0, 0);
+        prefer(call);
+        if (call.getData().has("sentence")) player.jump(call.getInt("chapter", 0), call.getInt("sentence", 0));
+        if (on(call, "play")) {
+            askNotifOnce();
+            player.play();
+        }
     }
 
     @Override
@@ -49,7 +88,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
             public void run() {
                 try {
                     JSObject o = new JSObject();
-                    o.put("html", Fetcher.html(new File(getContext().getFilesDir(), "books"), url));
+                    o.put("html", Fetcher.html(books(), url, on(call, "kept")));
                     call.resolve(o);
                 } catch (Exception e) {
                     call.reject("読み込めません");
@@ -58,33 +97,131 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         }, "nv-fetch").start();
     }
 
-    /** 画面の load という名前は Plugin の load() と重なるので、open にしている */
+    /**
+     * 話と文に分けた作品を開き、次からのために端末に置く。
+     * 画面の load という名前は Plugin の load() と重なるので、open にしている
+     */
     @PluginMethod
     public void open(PluginCall call) {
         try {
-            JSONArray chapters = call.getData().getJSONArray("chapters");
-            List<Book.Chapter> list = new ArrayList<Book.Chapter>();
-            for (int i = 0; i < chapters.length(); i++) {
-                JSONObject c = chapters.getJSONObject(i);
-                JSONArray say = c.getJSONArray("say");
-                String[] a = new String[say.length()];
-                for (int k = 0; k < a.length; k++) a[k] = say.getString(k);
-                list.add(new Book.Chapter(c.optString("title", ""), a));
-            }
-            String key = call.getString("key", "");
-            player.hidden = Boolean.TRUE.equals(call.getBoolean("hidden", false));
-            Book now = player.book();
-            // 再生中に画面だけが作り直されたときは、読み上げを止めずに続ける
-            if (now == null || !now.key.equals(key) || now.chapterCount() != list.size()) {
-                player.load(new Book(key, call.getString("title", ""), list), pageSize(call), rate(call));
-            } else {
-                player.options(pageSize(call), rate(call), player.hidden);
-            }
-            call.resolve(state());
+            Book b = Library.book(call.getData());
+            library.save(workOnly(call.getData()));
+            start(call, b, on(call, "resume"));
+            call.resolve(Reply.work(player));
         } catch (Exception e) {
             call.reject("作品を開けません");
         }
     }
+
+    private static JSONObject workOnly(JSONObject o) {
+        JSONObject w = new JSONObject();
+        for (String name : new String[] { "key", "title", "author", "info", "chapters" }) Json.put(w, name, o.opt(name));
+        return w;
+    }
+
+    /** 端末に置いてある作品の続きを聴く。置いてなければ missing(画面が取ってきて open する) */
+    @PluginMethod
+    public void resume(PluginCall call) {
+        String key = call.getString("key", "");
+        Book now = player.book();
+        Book b = now != null && now.key.equals(key) ? now : library.open(key);
+        if (b == null) {
+            JSObject o = new JSObject();
+            o.put("missing", true);
+            call.resolve(o);
+            return;
+        }
+        start(call, b, true);
+        call.resolve(Reply.work(player));
+    }
+
+    /** いま開いている作品 */
+    @PluginMethod
+    public void work(PluginCall call) {
+        call.resolve(Reply.work(player));
+    }
+
+    @PluginMethod
+    public void text(PluginCall call) {
+        call.resolve(Reply.text(player.book(), call.getInt("chapter", 0)));
+    }
+
+    // ---- 本棚・履歴・しおり ----
+
+    @PluginMethod
+    public void lists(PluginCall call) {
+        call.resolve(Reply.lists(player));
+    }
+
+    /** 本棚ができる前に読んだ作品を、端末の控えから本棚へ足す */
+    @PluginMethod
+    public void learn(final PluginCall call) {
+        try {
+            final Book b = Library.book(call.getData());
+            library.save(workOnly(call.getData()));
+            player.records(new Player.Use() {
+                @Override
+                public void use(Notebook n) {
+                    n.learned(b, call.getInt("at", 1));
+                }
+            });
+            call.resolve(Reply.lists(player));
+        } catch (Exception e) {
+            call.reject("足せません");
+        }
+    }
+
+    /** 本棚から外す。続きの場所としおりは残す */
+    @PluginMethod
+    public void forget(final PluginCall call) {
+        final String id = call.getString("id", "");
+        library.remove(id);
+        player.records(new Player.Use() {
+            @Override
+            public void use(Notebook n) {
+                n.shelf.forget(id);
+            }
+        });
+        call.resolve(Reply.lists(player));
+    }
+
+    @PluginMethod
+    public void mark(PluginCall call) {
+        player.mark();
+        call.resolve(state());
+    }
+
+    @PluginMethod
+    public void unmark(final PluginCall call) {
+        player.records(new Player.Use() {
+            @Override
+            public void use(Notebook n) {
+                n.marks.remove(call.getString("id", ""));
+            }
+        });
+        call.resolve(Reply.lists(player));
+    }
+
+    /** 眠るまで。mode=off / min(minutes 分) / end(話の終わり) */
+    @PluginMethod
+    public void sleep(PluginCall call) {
+        player.sleep(call.getString("mode", Sleep.OFF), call.getInt("minutes", 0));
+        call.resolve(state());
+    }
+
+    /** 端末の『戻る』を画面で受けるか(聴く画面にいる間だけ) */
+    @PluginMethod
+    public void catchBack(final PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                back.setEnabled(on(call, "on"));
+            }
+        });
+        call.resolve();
+    }
+
+    // ---- 再生 ----
 
     private static int pageSize(PluginCall call) {
         return Math.max(1, Math.min(10, call.getInt("pageSize", 3)));
@@ -127,8 +264,8 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     @PluginMethod
     public void options(final PluginCall call) {
-        final boolean hidden = Boolean.TRUE.equals(call.getBoolean("hidden", false));
-        player.options(pageSize(call), rate(call), hidden);
+        final boolean hidden = on(call, "hidden");
+        prefer(call);
         ui(new Runnable() {
             @Override
             public void run() {
@@ -144,9 +281,15 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         getActivity().runOnUiThread(r);
     }
 
+    /** site=入口を開く。url=前に読んでいた話を開いて、続きを聴く */
     @PluginMethod
     public void siteOpen(final PluginCall call) {
-        final String url = "kakuyomu".equals(call.getString("site", "")) ? "https://kakuyomu.jp/" : "https://syosetu.com/";
+        final String page = SiteView.clean(call.getString("url", ""));
+        if (page.length() > 0 && !SiteView.allowedHost(Uri.parse(page))) {
+            call.reject("サイトを開けません");
+            return;
+        }
+        final String top = "kakuyomu".equals(call.getString("site", "")) ? "https://kakuyomu.jp/" : "https://syosetu.com/";
         player.pause();
         ui(new Runnable() {
             @Override
@@ -155,13 +298,24 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
                     if (site == null) {
                         site = new SiteView(getActivity(), getBridge().getWebView(), player, NvPlugin.this);
                     }
-                    site.open(url, Boolean.TRUE.equals(call.getBoolean("hidden", false)));
+                    if (page.length() == 0) site.open(top, on(call, "hidden"));
+                    else site.resume(page, on(call, "hidden"), resumed(call));
                     call.resolve(state());
                 } catch (Exception e) {
                     call.reject("サイトを開けません");
                 }
             }
         });
+    }
+
+    private SiteView.Got resumed(final PluginCall call) {
+        return new SiteView.Got() {
+            @Override
+            public void got(Book b) {
+                if (b == null) notifyListeners("siteFail", new JSObject());
+                else start(call, b, true);
+            }
+        };
     }
 
     /** x, y, w, h は画面(index.html)の中の位置と大きさ、dpr はその1点が端末の何点か */
@@ -220,14 +374,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
                             call.reject("取れない");
                             return;
                         }
-                        boolean hidden = Boolean.TRUE.equals(call.getBoolean("hidden", false));
-                        player.hidden = hidden;
-                        Book now = player.book();
-                        if (now == null || !now.key.equals(b.key) || now.sentenceCount() != b.sentenceCount()) {
-                            player.load(b, pageSize(call), rate(call));
-                        } else {
-                            player.options(pageSize(call), rate(call), hidden);
-                        }
+                        start(call, b, false);
                         player.play();
                         call.resolve(state());
                     }
@@ -276,41 +423,17 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     @PluginMethod
     public void outputs(PluginCall call) {
-        call.resolve(outputList());
+        call.resolve(Reply.outputs(player));
     }
 
     @PluginMethod
     public void setOutput(PluginCall call) {
         player.setAllowed(call.getString("key", ""), Boolean.TRUE.equals(call.getBoolean("allowed", false)));
-        call.resolve(outputList());
+        call.resolve(Reply.outputs(player));
     }
 
     private JSObject state() {
-        JSObject o = new JSObject();
-        Book b = player.book();
-        o.put("key", b == null ? "" : b.key);
-        o.put("chapter", b == null ? 0 : b.chapter);
-        o.put("sentence", b == null ? 0 : b.sentence);
-        o.put("count", b == null ? 0 : b.sentenceCount());
-        o.put("playing", player.playing());
-        o.put("reason", player.reason());
-        return o;
-    }
-
-    private JSObject outputList() {
-        JSArray a = new JSArray();
-        for (Routes.Out out : player.outputs()) {
-            JSObject o = new JSObject();
-            o.put("key", out.key);
-            o.put("name", out.name);
-            o.put("kind", out.kind);
-            o.put("connected", out.connected);
-            o.put("allowed", out.allowed);
-            a.put(o);
-        }
-        JSObject r = new JSObject();
-        r.put("list", a);
-        return r;
+        return Reply.state(player);
     }
 
     @Override
@@ -320,7 +443,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     @Override
     public void onOutputs() {
-        notifyListeners("outputs", outputList());
+        notifyListeners("outputs", Reply.outputs(player));
     }
 
     private void askNotifOnce() {

@@ -12,16 +12,33 @@ final class Book {
 
     static final class Chapter {
         final String title;
+        /** 読み上げる字 */
         final String[] say;
+        /** 画面に出す字。小説サイトの話には無い(サイトのページをそのまま見せる) */
+        final String[] show;
+        private Talk talk;
 
         Chapter(String title, String[] say) {
+            this(title, say, null);
+        }
+
+        Chapter(String title, String[] say, String[] show) {
             this.title = title;
             this.say = say;
+            this.show = show;
+        }
+
+        Talk talk() {
+            if (talk == null) talk = new Talk(say);
+            return talk;
         }
     }
 
     final String key;
     final String title;
+    String author = "";
+    /** 底本などの、作品の情報 */
+    String info = "";
     private final Chapter[] chapters;
     int chapter = 0;
     int sentence = 0;
@@ -48,6 +65,50 @@ final class Book {
 
     String chapterTitle() {
         return chapters.length == 0 ? "" : chapters[chapter].title;
+    }
+
+    String titleAt(int c) {
+        return chapters[c].title;
+    }
+
+    /** その話の、画面に出す字。無ければ空 */
+    String[] show(int c) {
+        String[] s = c < 0 || c >= chapters.length ? null : chapters[c].show;
+        return s == null ? new String[0] : s;
+    }
+
+    String showAt(int c, int s) {
+        String[] all = show(c);
+        return s < 0 || s >= all.length ? "" : all[s];
+    }
+
+    /** 作品全体の文の数 */
+    int total() {
+        int n = 0;
+        for (Chapter c : chapters) n += c.say.length;
+        return n;
+    }
+
+    /** いまの文より前にある文の数 */
+    int done() {
+        int n = 0;
+        for (int c = 0; c < chapter; c++) n += chapters[c].say.length;
+        return n + sentence;
+    }
+
+    /** 作品の最後の文か */
+    boolean atEnd() {
+        return following(chapter, sentence) == null;
+    }
+
+    /** いまのページの中の文か */
+    boolean samePage(int s) {
+        return pageStart(s) == pageStart(sentence);
+    }
+
+    /** その文を会話と地の文に分けたもの。会話が無ければ null */
+    List<Talk.Part> parts(int c, int s) {
+        return chapters[c].talk().parts(s);
     }
 
     String current() {

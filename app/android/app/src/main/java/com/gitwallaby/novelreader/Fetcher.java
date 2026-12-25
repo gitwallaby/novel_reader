@@ -28,9 +28,15 @@ final class Fetcher {
         return url != null && ALLOWED.matcher(url).matches();
     }
 
-    static String html(File dir, String url) throws IOException {
+    /** その作品の控えの置き場所 */
+    static File file(File dir, String url, String ext) {
+        return new File(dir, name(url) + ext);
+    }
+
+    /** onlyKept=端末の中の控えだけを使い、取りに行かない */
+    static String html(File dir, String url, boolean onlyKept) throws IOException {
         if (!allowed(url)) throw new IOException("青空文庫の作品のアドレスではありません");
-        File cache = new File(dir, name(url));
+        File cache = file(dir, url, ".html");
         byte[] body;
         if (cache.length() > 0) {
             InputStream in = new FileInputStream(cache);
@@ -39,6 +45,8 @@ final class Fetcher {
             } finally {
                 in.close();
             }
+        } else if (onlyKept) {
+            throw new IOException("控えがありません");
         } else {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setInstanceFollowRedirects(false);
@@ -90,9 +98,9 @@ final class Fetcher {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(url.getBytes("UTF-8"));
             StringBuilder s = new StringBuilder();
             for (int i = 0; i < 12; i++) s.append(String.format("%02x", d[i] & 0xff));
-            return s + ".html";
+            return s.toString();
         } catch (Exception e) {
-            return Integer.toHexString(url.hashCode()) + ".html";
+            return Integer.toHexString(url.hashCode());
         }
     }
 }

@@ -2,7 +2,6 @@ package com.gitwallaby.novelreader;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
-import android.graphics.Color;
 import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,6 +14,7 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
 /**
  * 小説サイトをそのまま表示する、アプリの中のブラウザ。画面(index.html)の本文の場所に重ねて置く。
@@ -42,6 +42,7 @@ final class SiteView {
     private final Listener listener;
     private final SiteScript script;
     private final SiteTurner turner;
+    private final SiteOpener opener;
     private final OnBackPressedCallback back;
 
     private FrameLayout frame;
@@ -56,6 +57,7 @@ final class SiteView {
         this.listener = listener;
         script = new SiteScript(activity);
         turner = new SiteTurner(this, player);
+        opener = new SiteOpener(this);
         back = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
@@ -126,7 +128,6 @@ final class SiteView {
             }
         });
         cover = new View(activity);
-        cover.setBackgroundColor(Color.rgb(0x11, 0x13, 0x1f));
         cover.setClickable(true);
         cover.setVisibility(View.GONE);
         frame.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -142,15 +143,28 @@ final class SiteView {
     }
 
     void open(String url, boolean hidden) {
-        create();
-        cover.setVisibility(hidden ? View.VISIBLE : View.GONE);
-        frame.setVisibility(View.VISIBLE);
-        back.setEnabled(true);
+        appear(hidden);
         // 開いたことがあるサイトなら、前に見ていたページのまま
         Uri now = web.getUrl() == null ? null : Uri.parse(web.getUrl());
         String want = Uri.parse(url).getHost();
         if (now == null || now.getHost() == null || !now.getHost().endsWith(want)) web.loadUrl(url);
         else listener.onPage(clean(web.getUrl()), web.canGoBack());
+    }
+
+    /** 前に読んでいた話のページを開いて、本文を取り出す */
+    void resume(String url, boolean hidden, Got got) {
+        appear(hidden);
+        if (!showing(url)) web.loadUrl(url);
+        else listener.onPage(url, web.canGoBack());
+        opener.read(url, got);
+    }
+
+    private void appear(boolean hidden) {
+        create();
+        opener.cancel();
+        hidden(hidden);
+        frame.setVisibility(View.VISIBLE);
+        back.setEnabled(true);
     }
 
     /** 画面の本文の場所(端末の点の単位) */
@@ -174,10 +188,13 @@ final class SiteView {
     }
 
     void hidden(boolean on) {
-        if (cover != null) cover.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (cover == null) return;
+        cover.setBackgroundColor(ContextCompat.getColor(activity, R.color.nr_bg));
+        cover.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
     void close() {
+        opener.cancel();
         back.setEnabled(false);
         if (frame != null) frame.setVisibility(View.GONE);
     }
@@ -194,6 +211,7 @@ final class SiteView {
         player.setFollower(null);
         back.setEnabled(false);
         turner.cancel();
+        opener.cancel();
         if (frame != null) {
             ViewGroup parent = (ViewGroup) frame.getParent();
             if (parent != null) parent.removeView(frame);

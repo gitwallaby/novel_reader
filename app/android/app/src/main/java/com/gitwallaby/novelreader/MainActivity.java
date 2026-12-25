@@ -1,10 +1,12 @@
 package com.gitwallaby.novelreader;
 
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -15,6 +17,19 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // 音量ボタンは、いつも音楽・読み上げの音量を動かす
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
-        EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
+        look();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        look();
+    }
+
+    /** 端末の明るい・暗い配色に合わせる */
+    private void look() {
+        EdgeToEdge.enable(this, SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+                SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT));
+        getBridge().getWebView().setBackgroundColor(ContextCompat.getColor(this, R.color.nr_bg));
     }
 }
