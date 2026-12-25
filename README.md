@@ -1,6 +1,6 @@
 # novel_reader(小説を聴く)
 
-ウェブ小説(青空文庫と、アプリ内ブラウザで開くなろう・カクヨム)を端末の読み上げで聴く Android アプリ。版 202612251723
+ウェブ小説(青空文庫と、アプリ内ブラウザで開くなろう・カクヨム)を端末の読み上げで聴く Android アプリ。版 202612251727
 
 - 画面は「本棚(本棚・履歴・しおり)」と「聴く」の2つ。画面 = index.html、本文の分け方 = aozora.js、読み上げ・出力先の確認・記録 = app/android/app/src/main/java/com/gitwallaby/novelreader/
 - 中身は部品に分けてある。画面(index.html)は `part:名前` の区切りが部品1つ(ボタンはすべて part:Btn、一覧の1枚は part:Card が作る)。色・大きさ・余白は index.html の先頭の変数だけで決める(--bg は res の nr_colors.xml と同じ色)。
