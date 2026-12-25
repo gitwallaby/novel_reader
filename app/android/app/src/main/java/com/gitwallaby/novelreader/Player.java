@@ -12,8 +12,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONArray;
 
 /**
  * 読み上げの進行役。現在地と再生・停止を持ち、部品をつなぐ:
@@ -35,6 +37,13 @@ final class Player {
         void step(String key);
     }
 
+    /** 前の話へも戻れる役(SiteTurner) */
+    interface Returner {
+        void turnBack(int ticket, String key);
+
+        void stepBack(String key);
+    }
+
     private static Player inst;
 
     static synchronized Player get(Context c) {
@@ -48,6 +57,7 @@ final class Player {
     private final Routes routes;
     private final Focus focus;
     private final Notebook notebook;
+    private final Words words;
     private final Sleep sleep = new Sleep();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<Listener>();
@@ -64,6 +74,17 @@ final class Player {
     /** 会話の声の高さを変える */
     private boolean talk = false;
     boolean hidden = false;
+    /** 通知に作品名と話の名前を出す(初めは出さない) */
+    boolean titles = false;
+    private String engine = "";
+    private String voice = "";
+    private float pitch = 1f;
+    /** 次の話へ進むときの音(音量 0〜100) */
+    private boolean chime = false;
+    private int chimeVolume = 40;
+    /** 次に読む前に、音を1回鳴らす */
+    private boolean announce = false;
+    private boolean previewing = false;
 
     private Player(Context c) {
         ctx = c;
@@ -76,6 +97,7 @@ final class Player {
         speech = new Speech(ctx, this);
         speaker = new Speaker(routes, main);
         notebook = new Notebook(prefs);
+        words = new Words(prefs);
         focus = new Focus(am, new Runnable() {
             @Override
             public void run() {
@@ -157,6 +179,9 @@ final class Player {
         follower = f;
     }
 
+    /** 開こうとしているのが次の話か(前の話のときは、音を鳴らさない) */
+    private boolean forward = true;
+
     /** 次の話を開くのを、まだ待っているか */
     boolean waiting(int ticket) {
         return playing && ticket == gen && ticket == turning;
@@ -167,6 +192,7 @@ final class Player {
         if (follower == null || book == null || !book.web()) return false;
         if (turning != my) {
             turning = my;
+            forward = true;
             follower.turn(my, book.key);
         }
         return true;
@@ -177,6 +203,7 @@ final class Player {
         if (!waiting(ticket)) return;
         b.pageSize = book.pageSize;
         book = b;
+        announce = turning == gen && forward;
         turning = -1;
         notebook.moved(book, true);
         wake.acquire(4 * 60 * 60 * 1000L);
@@ -198,6 +225,7 @@ final class Player {
     /** resume=本棚などから続きを聴く */
     synchronized void load(Book b, int pageSize, float newRate, boolean resume) {
         stop("");
+        announce = false;
         book = b;
         book.pageSize = pageSize;
         rate = newRate;
@@ -219,6 +247,139 @@ final class Player {
     synchronized void talk(boolean on) {
         if (on == talk) return;
         talk = on;
+        if (playing && turning != gen) restart();
+    }
+
+    // ---- 声と音 ----
+
+    /** 読み上げの部品・声・高さ。変わったら、いまの文から読み直す */
+    synchronized void voice(String newEngine, String newVoice, float newPitch) {
+        if (newEngine.equals(engine) && newVoice.equals(voice) && newPitch == pitch) return;
+        engine = newEngine;
+        voice = newVoice;
+        pitch = newPitch;
+        boolean again = playing && turning != gen;
+        if (again) {
+            ++gen;
+            speaker.hush();
+        }
+        if (!previewing) speech.use(engine, voice, pitch);
+        if (again) restart();
+    }
+
+    synchronized void chime(boolean on, int volume) {
+        chime = on;
+        chimeVolume = volume;
+    }
+
+    /** 声の試し聴き(say)や、次の話の音(say が null)を1回鳴らす。出力先の決まりは読み上げと同じ */
+    void preview(final String say, final String tryEngine, final String tryVoice, final float tryPitch, final float tryRate) {
+        stop("");
+        synchronized (this) {
+            routes.remember();
+            if (routes.pick() == null) {
+                reason = "no_output";
+                tellState();
+                return;
+            }
+            if (!focus.take()) {
+                reason = "focus";
+                tellState();
+                return;
+            }
+            reason = "";
+            previewing = true;
+            final int my = ++gen;
+            if (say != null) speech.use(tryEngine, tryVoice, tryPitch);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    sample(my, say, tryRate);
+                }
+            }, "nv-play").start();
+        }
+    }
+
+    private void sample(final int my, String say, float r) {
+        Speaker.Session session = new Speaker.Session() {
+            @Override
+            public boolean alive() {
+                return my == gen;
+            }
+
+            @Override
+            public void routeLost() {
+                stop("route");
+            }
+        };
+        String bad = null;
+        if (say == null) {
+            File f = chimeFile();
+            if (f != null) bad = speaker.play(f, session);
+        } else {
+            Wanted wanted = new Wanted() {
+                @Override
+                public boolean still() {
+                    return my == gen;
+                }
+            };
+            Speech.Job job = null;
+            if (speech.ready(wanted)) {
+                synchronized (this) {
+                    if (my == gen) job = speech.make(say, r, null);
+                }
+            }
+            if (job != null && speech.await(job, wanted)) {
+                bad = speaker.play(job.file, session);
+                speech.forget(job);
+            } else {
+                bad = "tts";
+            }
+        }
+        synchronized (this) {
+            if (my != gen) return;
+            previewing = false;
+            focus.drop();
+            speech.use(engine, voice, pitch);
+            if (bad != null) reason = bad;
+            tellState();
+        }
+    }
+
+    private File chimeFile() {
+        File f = new File(ctx.getCacheDir(), "chime.wav");
+        return Chime.write(f, chimeVolume) ? f : null;
+    }
+
+    /** 端末の読み上げの部品と声の一覧を作る(部品の準備を待つので、別の流れから呼ぶ) */
+    void voices(VoiceList to) {
+        synchronized (this) {
+            speech.use(engine, voice, pitch);
+        }
+        speech.ready(new Wanted() {
+            @Override
+            public boolean still() {
+                return true;
+            }
+        });
+        to.got(speech.engines(), speech.voices());
+    }
+
+    interface VoiceList {
+        void got(List<String[]> engines, List<String> voices);
+    }
+
+    // ---- 読み方の辞書 ----
+
+    /** work=true なら、いま開いている作品だけの分。開いていなければ null */
+    synchronized JSONArray words(boolean work) {
+        if (work && book == null) return null;
+        return words.list(work ? WorkId.of(book.key) : null);
+    }
+
+    synchronized void word(boolean work, String word, String reading, String from) {
+        if (work && book == null) return;
+        words.put(work ? WorkId.of(book.key) : null, word, reading, from);
         if (playing && turning != gen) restart();
     }
 
@@ -261,7 +422,9 @@ final class Player {
 
     synchronized void nextPage() {
         if (book == null) return;
+        int was = book.chapter;
         if (book.nextPage()) {
+            if (playing && book.chapter != was) announce = true;
             moved();
         } else if (playing) {
             // いまの音を止めて、次の話へ(すでに待っていれば何もしない)
@@ -278,6 +441,37 @@ final class Player {
 
     synchronized void prevPage() {
         if (book != null && book.prevPage()) moved();
+    }
+
+    /** 次の話(dir>0)・前の話(dir<0) */
+    synchronized void chapter(int dir) {
+        if (book == null) return;
+        if (book.web()) {
+            if (follower == null) return;
+            boolean next = dir > 0;
+            if (!next && !(follower instanceof Returner)) return;
+            if (!playing) {
+                if (next) follower.step(book.key);
+                else ((Returner) follower).stepBack(book.key);
+            } else if (turning != gen) {
+                ++gen;
+                speaker.hush();
+                speech.drop();
+                turning = gen;
+                forward = next;
+                if (next) follower.turn(gen, book.key);
+                else ((Returner) follower).turnBack(gen, book.key);
+            }
+            return;
+        }
+        int to = book.chapterToward(dir);
+        if (to < 0) {
+            if (dir > 0) return;
+            to = book.chapter;
+        }
+        book.moveTo(to, 0);
+        announce = playing && dir > 0;
+        moved();
     }
 
     synchronized void jump(int c, int s) {
@@ -307,7 +501,13 @@ final class Player {
             tellState();
             return;
         }
+        if (previewing) {
+            previewing = false;
+            focus.drop();
+            focus.take();
+        }
         playing = true;
+        announce = false;
         reason = "";
         // 止めている間に時間がきていたタイマーは、もう使わない
         if (sleep.due(SystemClock.elapsedRealtime())) sleep.clear();
@@ -332,6 +532,12 @@ final class Player {
         synchronized (this) {
             boolean was = playing;
             playing = false;
+            if (previewing) {
+                previewing = false;
+                focus.drop();
+                speech.use(engine, voice, pitch);
+            }
+            announce = false;
             gen++;
             turning = -1;
             speaker.hush();
@@ -351,6 +557,7 @@ final class Player {
         final int my = ++gen;
         speaker.hush();
         speech.drop();
+        speech.use(engine, voice, pitch);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -377,20 +584,32 @@ final class Player {
             List<Talk.Part> parts;
             List<Talk.Part> nextParts = null;
             float r;
+            File sound = null;
             synchronized (this) {
                 if (!alive(my)) return;
                 if (sleep.due(SystemClock.elapsedRealtime())) {
                     end = "sleep";
                     break;
                 }
-                say = book.current();
-                parts = talk && say.length() > 0 ? book.parts(book.chapter, book.sentence) : null;
+                String id = WorkId.of(book.key);
+                say = words.apply(id, book.current());
+                parts = talk && say.length() > 0 ? words.apply(id, book.parts(book.chapter, book.sentence)) : null;
                 int[] n = book.following(book.chapter, book.sentence);
                 if (n != null) {
-                    next = book.sayAt(n[0], n[1]);
-                    if (talk) nextParts = book.parts(n[0], n[1]);
+                    next = words.apply(id, book.sayAt(n[0], n[1]));
+                    if (talk) nextParts = words.apply(id, book.parts(n[0], n[1]));
                 }
                 r = rate;
+                if (announce && chime && chimeVolume > 0) sound = chimeFile();
+                announce = false;
+            }
+            if (sound != null) {
+                String bad = speaker.play(sound, session);
+                if (bad != null) {
+                    if (alive(my)) stop(bad);
+                    return;
+                }
+                if (!alive(my)) return;
             }
             if (say.length() > 0) {
                 Speech.Job job = synth(say, r, parts, my);
@@ -421,6 +640,7 @@ final class Player {
                     break;
                 }
                 notebook.moved(book, true);
+                if (book.chapter != was) announce = true;
                 tellState();
                 if (sleep.atChapterEnd() && book.chapter != was) {
                     end = "sleep";

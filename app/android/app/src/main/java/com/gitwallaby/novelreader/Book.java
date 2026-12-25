@@ -136,6 +136,15 @@ final class Book {
         sentence = Math.max(0, Math.min(s, Math.max(0, chapters[chapter].say.length - 1)));
     }
 
+    /** 文のある次の話(dir>0)・前の話(dir<0)の番号。無ければ -1 */
+    int chapterToward(int dir) {
+        int step = dir > 0 ? 1 : -1;
+        for (int c = chapter + step; c >= 0 && c < chapters.length; c += step) {
+            if (chapters[c].say.length > 0) return c;
+        }
+        return -1;
+    }
+
     boolean advance() {
         int[] n = following(chapter, sentence);
         if (n == null) return false;

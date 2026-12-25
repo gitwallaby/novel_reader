@@ -56,9 +56,14 @@ final class SiteScript {
         });
     }
 
-    /** サイト自身の『次へ』を1回押す。押せたら "true" */
-    void next(WebView web, ValueCallback<String> cb) {
-        run(web, "module.exports.next(document,location.href)", cb);
+    /** サイト自身の『次へ』(forward)か『前へ』を1回押す。押せたら "true" */
+    void press(WebView web, boolean forward, ValueCallback<String> cb) {
+        run(web, "module.exports." + (forward ? "next" : "prev") + "(document,location.href)", cb);
+    }
+
+    /** 読んでいる文が画面の真ん中に来るように動かす(表示の位置を変えるだけ) */
+    void show(WebView web, int sentence) {
+        run(web, "module.exports.show(window,document,location.href," + sentence + ")", null);
     }
 
     private static Book book(String value) {

@@ -2,6 +2,8 @@ package com.gitwallaby.novelreader;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import java.util.List;
+import org.json.JSONArray;
 
 /** 部品: 画面(index.html)へ渡す返事の形をつくる */
 final class Reply {
@@ -18,6 +20,7 @@ final class Reply {
             o.put("chapter", b == null ? 0 : b.chapter);
             o.put("sentence", b == null ? 0 : b.sentence);
             o.put("count", b == null ? 0 : b.sentenceCount());
+            o.put("chapters", b == null ? 0 : b.chapterCount());
             o.put("playing", player.playing());
             o.put("reason", player.reason());
             o.put("marked", player.marked());
@@ -72,6 +75,31 @@ final class Reply {
         o.put("chapter", chapter);
         o.put("show", show);
         return o;
+    }
+
+    /** 読み方の辞書。work は、作品を開いていなければ入れない */
+    static JSObject words(Player player) {
+        JSObject o = new JSObject();
+        o.put("common", player.words(false));
+        JSONArray work = player.words(true);
+        if (work != null) o.put("work", work);
+        return o;
+    }
+
+    static JSObject voices(List<String[]> engines, List<String> voices) {
+        JSArray e = new JSArray();
+        for (String[] x : engines) {
+            JSObject o = new JSObject();
+            o.put("id", x[0]);
+            o.put("name", x[1]);
+            e.put(o);
+        }
+        JSArray v = new JSArray();
+        for (String x : voices) v.put(x);
+        JSObject r = new JSObject();
+        r.put("engines", e);
+        r.put("voices", v);
+        return r;
     }
 
     /** 本棚・履歴・しおり */

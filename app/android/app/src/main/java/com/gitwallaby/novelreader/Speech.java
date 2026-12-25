@@ -4,8 +4,10 @@ import android.content.Context;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -41,8 +43,15 @@ final class Speech {
     /** 持ち主(Player)と同じ鍵を使う */
     private final Object lock;
     private TextToSpeech tts;
-    private final CountDownLatch ttsInit = new CountDownLatch(1);
+    private CountDownLatch ttsInit = new CountDownLatch(1);
     private volatile boolean ttsOk = false;
+    /** 選ばれている読み上げの部品・声・高さ(空・1 は端末の標準) */
+    private String engine = "";
+    private String voice = "";
+    private float pitch = 1f;
+    /** いま読み上げの部品に伝えてある声と高さ */
+    private String voiceNow = "";
+    private float pitchNow = 1f;
     private final Map<String, Job> jobs = new ConcurrentHashMap<String, Job>();
     private final Map<String, Job> byText = new HashMap<String, Job>();
     private int jobSerial = 0;
@@ -53,48 +62,146 @@ final class Speech {
         clearCache();
     }
 
+    /** 読み上げの部品・声・高さを選ぶ。部品を変えたときは作り直す */
+    void use(String newEngine, String newVoice, float newPitch) {
+        synchronized (lock) {
+            boolean other = !newEngine.equals(engine);
+            engine = newEngine;
+            voice = newVoice;
+            pitch = newPitch;
+            if (other) close();
+            else if (tts != null && ttsOk) tune();
+        }
+    }
+
+    private void close() {
+        if (tts == null) return;
+        drop();
+        try {
+            tts.shutdown();
+        } catch (Exception e) {
+            // すでに閉じている
+        }
+        tts = null;
+        ttsOk = false;
+        ttsInit = new CountDownLatch(1);
+        voiceNow = "";
+        pitchNow = 1f;
+    }
+
+    /** 選ばれている声と高さを伝える(変わった分だけ) */
+    private void tune() {
+        if (!voice.equals(voiceNow)) {
+            try {
+                if (voice.length() == 0) {
+                    tts.setLanguage(Locale.JAPAN);
+                } else {
+                    for (Voice v : tts.getVoices()) {
+                        if (voice.equals(v.getName())) tts.setVoice(v);
+                    }
+                }
+            } catch (Exception e) {
+                // その声を使えない部品では、標準の声のまま
+            }
+            voiceNow = voice;
+        }
+        if (pitch != pitchNow) {
+            tts.setPitch(pitch);
+            pitchNow = pitch;
+        }
+    }
+
+    private void create() {
+        final CountDownLatch latch = ttsInit;
+        TextToSpeech.OnInitListener l = new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                synchronized (lock) {
+                    // 作り直す前の部品からの知らせは捨てる
+                    if (latch != ttsInit) {
+                        latch.countDown();
+                        return;
+                    }
+                    if (status == TextToSpeech.SUCCESS) {
+                        try {
+                            ttsOk = tts.setLanguage(Locale.JAPAN) >= TextToSpeech.LANG_AVAILABLE;
+                        } catch (Exception e) {
+                            ttsOk = false;
+                        }
+                        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override
+                            public void onStart(String id) {}
+
+                            @Override
+                            public void onDone(String id) {
+                                finish(id, true);
+                            }
+
+                            @Override
+                            @SuppressWarnings("deprecation")
+                            public void onError(String id) {
+                                finish(id, false);
+                            }
+                        });
+                        if (ttsOk) tune();
+                    }
+                    latch.countDown();
+                }
+            }
+        };
+        tts = engine.length() == 0 ? new TextToSpeech(ctx, l) : new TextToSpeech(ctx, l, engine);
+    }
+
     /** 日本語の読み上げが使えるようになるまで待つ(長くても10秒。wanted でなくなったら待たない) */
     boolean ready(Wanted wanted) {
+        CountDownLatch latch;
         synchronized (lock) {
-            if (tts == null) {
-                tts = new TextToSpeech(ctx, new TextToSpeech.OnInitListener() {
-                    @Override
-                    public void onInit(int status) {
-                        if (status == TextToSpeech.SUCCESS) {
-                            try {
-                                ttsOk = tts.setLanguage(Locale.JAPAN) >= TextToSpeech.LANG_AVAILABLE;
-                            } catch (Exception e) {
-                                ttsOk = false;
-                            }
-                            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                                @Override
-                                public void onStart(String id) {}
-
-                                @Override
-                                public void onDone(String id) {
-                                    finish(id, true);
-                                }
-
-                                @Override
-                                @SuppressWarnings("deprecation")
-                                public void onError(String id) {
-                                    finish(id, false);
-                                }
-                            });
-                        }
-                        ttsInit.countDown();
-                    }
-                });
-            }
+            if (tts == null) create();
+            latch = ttsInit;
         }
         try {
             for (int i = 0; i < 100 && wanted.still(); i++) {
-                if (ttsInit.await(100, TimeUnit.MILLISECONDS)) break;
+                if (latch.await(100, TimeUnit.MILLISECONDS)) break;
             }
         } catch (InterruptedException e) {
             return false;
         }
         return ttsOk;
+    }
+
+    /** 端末に入っている読み上げの部品。{番号, 名前} */
+    List<String[]> engines() {
+        List<String[]> out = new ArrayList<String[]>();
+        synchronized (lock) {
+            if (tts == null) return out;
+            try {
+                for (TextToSpeech.EngineInfo e : tts.getEngines()) out.add(new String[] { e.name, e.label });
+            } catch (Exception e) {
+                // 一覧を出せない部品では空
+            }
+        }
+        return out;
+    }
+
+    /** 日本語の声。端末の中だけで読めるものに限る(ネットに文章を送る声は出さない) */
+    List<String> voices() {
+        List<String> out = new ArrayList<String>();
+        synchronized (lock) {
+            if (tts == null || !ttsOk) return out;
+            try {
+                for (Voice v : tts.getVoices()) {
+                    String lang = v.getLocale().getLanguage();
+                    if (!"ja".equals(lang) && !"jpn".equals(lang)) continue;
+                    if (v.isNetworkConnectionRequired()) continue;
+                    if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) continue;
+                    out.add(v.getName());
+                }
+            } catch (Exception e) {
+                // 一覧を出せない部品では空
+            }
+        }
+        Collections.sort(out);
+        return out;
     }
 
     private void finish(String id, boolean ok) {
@@ -124,10 +231,11 @@ final class Speech {
                 for (int i = 0; i < parts.size() && asked; i++) {
                     File f = parts.size() == 1 ? j.file : new File(cacheDir(), id + "_" + i + ".wav");
                     if (parts.size() > 1) j.pieces.add(f);
-                    tts.setPitch(parts.get(i).talk ? TALK_PITCH : 1f);
+                    tts.setPitch(parts.get(i).talk ? pitch * TALK_PITCH : pitch);
                     asked = ask(id + "_" + i, j, parts.get(i).text, f);
                 }
-                tts.setPitch(1f);
+                tts.setPitch(pitch);
+                pitchNow = pitch;
             }
             if (asked) return j;
             byText.remove(name);

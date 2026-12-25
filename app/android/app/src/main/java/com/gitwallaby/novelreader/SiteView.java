@@ -3,6 +3,8 @@ package com.gitwallaby.novelreader;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
@@ -49,6 +51,9 @@ final class SiteView {
     private WebView web;
     private View cover;
     private float left, top;
+    /** 手で動かした時刻。その後の数秒は、勝手に動かさない */
+    private long touched = -HOLD;
+    private static final long HOLD = 6000;
 
     SiteView(AppCompatActivity activity, View appView, Player player, Listener listener) {
         this.activity = activity;
@@ -94,6 +99,13 @@ final class SiteView {
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setGeolocationEnabled(false);
+        web.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                touched = SystemClock.elapsedRealtime();
+                return false;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -247,7 +259,25 @@ final class SiteView {
         script.read(web, got);
     }
 
-    void pressNext(ValueCallback<String> then) {
-        script.next(web, then);
+    void press(boolean forward, ValueCallback<String> then) {
+        script.press(web, forward, then);
+    }
+
+    /** 画面に出ているか */
+    boolean visible() {
+        return web != null && frame != null && frame.getVisibility() == View.VISIBLE;
+    }
+
+    /** 表示中のページで、次の話・前の話へ(読み上げていないとき) */
+    void step(boolean forward) {
+        if (!visible()) return;
+        if (forward) turner.step(Book.WEB + url());
+        else turner.stepBack(Book.WEB + url());
+    }
+
+    /** 読んでいる文を画面の真ん中へ。読んでいる話のページを開いているときだけ */
+    void focus(String from, int sentence) {
+        if (!visible() || !showing(from) || SystemClock.elapsedRealtime() - touched < HOLD) return;
+        script.show(web, sentence);
     }
 }

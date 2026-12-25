@@ -9,7 +9,7 @@ import android.webkit.ValueCallback;
  * 部品: 次の話へ進む役。『次へ』は、1話を読み終えてから、そのサイト自身のリンクを1回だけ押す
  * (先読み・巡回はしない。前の切り替えから15秒以上あける)。
  */
-final class SiteTurner implements Player.Follower {
+final class SiteTurner implements Player.Follower, Player.Returner {
     private static final long WAIT_BEFORE = 2000;
     private static final long MIN_GAP = 15000;
     private static final long LOAD_LIMIT = 30000;
@@ -29,9 +29,19 @@ final class SiteTurner implements Player.Follower {
         main.removeCallbacksAndMessages(null);
     }
 
-    /** 読み終えた(または最後で『次のページ』を押した)。どのスレッドから呼んでもよい */
+    /** 読み終えた(または『次の話』などを押した)。どのスレッドから呼んでもよい */
     @Override
-    public void turn(final int ticket, final String key) {
+    public void turn(int ticket, String key) {
+        go(ticket, key, true);
+    }
+
+    /** 聴いている間に『前の話』を押した */
+    @Override
+    public void turnBack(int ticket, String key) {
+        go(ticket, key, false);
+    }
+
+    private void go(final int ticket, final String key, final boolean forward) {
         main.post(new Runnable() {
             @Override
             public void run() {
@@ -50,7 +60,7 @@ final class SiteTurner implements Player.Follower {
                             player.followFailed(ticket, "end");
                             return;
                         }
-                        press(new ValueCallback<String>() {
+                        press(forward, new ValueCallback<String>() {
                             @Override
                             public void onReceiveValue(String value) {
                                 if ("true".equals(value)) await(ticket, from, SystemClock.elapsedRealtime() + LOAD_LIMIT);
@@ -63,22 +73,32 @@ final class SiteTurner implements Player.Follower {
         });
     }
 
-    /** 止まっているときに最後で『次のページ』を押した: サイトの『次へ』を押すだけ */
+    /** 止まっているときに最後で『次のページ』や『次の話』を押した: サイトの『次へ』を押すだけ */
     @Override
-    public void step(final String key) {
+    public void step(String key) {
+        once(key, true);
+    }
+
+    /** 止まっているときの『前の話』: サイトの『前へ』を押すだけ */
+    @Override
+    public void stepBack(String key) {
+        once(key, false);
+    }
+
+    private void once(final String key, final boolean forward) {
         main.post(new Runnable() {
             @Override
             public void run() {
                 if (view.showing(key.substring(Book.WEB.length())) && SystemClock.elapsedRealtime() - lastTurn > WAIT_BEFORE) {
-                    press(null);
+                    press(forward, null);
                 }
             }
         });
     }
 
-    private void press(final ValueCallback<String> then) {
+    private void press(boolean forward, final ValueCallback<String> then) {
         lastTurn = SystemClock.elapsedRealtime();
-        view.pressNext(new ValueCallback<String>() {
+        view.press(forward, new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
                 if (then != null) then.onReceiveValue(value);

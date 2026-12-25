@@ -17,7 +17,7 @@ import android.os.IBinder;
 
 /**
  * 画面を消しても読み上げを続けるための前景サービス。通知欄とイヤホンのボタンから、
- * 前のページ・再生/一時停止・次のページ。『文字を隠す』の間は、作品名や話の名前を出さない。
+ * 前のページ・再生/一時停止・次のページ。作品名や話の名前は、『題名を表示する』をオンにしたときだけ出す(『文字を隠す』の間は出さない)。
  */
 public class PlayerService extends Service implements Player.Listener {
     private static final String CH = "nv_play";
@@ -106,7 +106,7 @@ public class PlayerService extends Service implements Player.Listener {
         boolean playing = player.playing();
         String title = playing ? "読み上げ中" : "一時停止";
         String text = "";
-        if (!player.hidden && b != null) {
+        if (!player.hidden && player.titles && b != null) {
             title = b.title;
             text = b.chapterTitle();
         }

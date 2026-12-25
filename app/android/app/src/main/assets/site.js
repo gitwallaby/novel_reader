@@ -1,5 +1,5 @@
-/* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』を見つける。
-   ページは書き換えない(読むだけ。『次へ』はサイト自身のリンクを1回押すだけ)。取り出した文は端末の中だけで使う。
+/* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』『前へ』を見つける。
+   ページは書き換えない(読むだけ。『次へ』『前へ』はサイト自身のリンクを1回押すだけ。読んでいる所へは表示の位置を動かすだけ)。取り出した文は端末の中だけで使う。
    アプリの中のブラウザ(SiteView.java)がこのファイルを読み込んで使う。 */
 (function (root) {
   "use strict";
@@ -12,17 +12,20 @@
       body: [".p-novel__body .p-novel__text:not(.p-novel__text--preface):not(.p-novel__text--afterword)", "#novel_honbun", ".p-novel__body"],
       title: [".p-novel__title", ".novel_subtitle"],
       work: [".c-announce-box a[href^='/n']"],
-      next: ["a.c-pager__item--next"]
+      next: ["a.c-pager__item--next"],
+      prev: ["a.c-pager__item--before"]
     },
     {
       host: /(^|\.)kakuyomu\.jp$/,
       body: [".widget-episodeBody"],
       title: [".widget-episodeTitle"],
       work: ["#contentMain-header-workTitle", ".widget-workTitle"],
-      next: ["#contentMain-readNextEpisode", ".widget-episode-navigation-next a"]
+      next: ["#contentMain-readNextEpisode", ".widget-episode-navigation-next a"],
+      prev: ["#contentMain-readPreviousEpisode", ".widget-episode-navigation-prev a"]
     }
   ];
   var NEXT_TEXT = /^(次へ|次の話|次のエピソード|次の話へ)\s*[>＞»→]*$/;
+  var PREV_TEXT = /^[<＜«←]*\s*(前へ|前の話|前のエピソード|前の話へ)$/;
 
   function site(href) {
     var u;
@@ -60,15 +63,17 @@
     return SPEAK.test(read) ? read : base.trim();
   }
 
+  /* out の1つは { t: 行の字, a: 行の始まりの要素, b: 終わりの要素 }(a・b は画面の位置を測るため) */
   function lines(el, out) {
-    var buf = "";
-    function end() { if (buf) out.push(buf); buf = ""; }
+    var buf = "", head = null, tail = null;
+    function end() { if (buf) out.push({ t: buf, a: head, b: tail }); buf = ""; head = tail = null; }
+    function add(text, n) { if (!text) return; buf += text; if (!head) head = n; tail = n; }
     (function walk(node) {
       for (var n = node.firstChild; n; n = n.nextSibling) {
-        if (n.nodeType === 3) { buf += n.nodeValue.replace(/[\r\n]+/g, ""); continue; }
+        if (n.nodeType === 3) { add(n.nodeValue.replace(/[\r\n]+/g, ""), n); continue; }
         if (n.nodeType !== 1) continue;
         var t = n.tagName.toLowerCase();
-        if (t === "ruby") buf += ruby(n);
+        if (t === "ruby") add(ruby(n), n);
         else if (t === "br") end();
         else if (t === "script" || t === "style" || t === "rt" || t === "rp" || t === "noscript" || t === "iframe") continue;
         else if (BLOCK.test(t)) { end(); walk(n); end(); }
@@ -106,7 +111,7 @@
     if (!body.length) return none;
     var raw = [], say = [];
     body.forEach(function (e) { lines(e, raw); });
-    raw.forEach(function (l) { sentences(l, say); });
+    raw.forEach(function (l) { sentences(l.t, say); });
     if (!say.length) return none;
     var title = textOf(doc, s.title);
     var work = textOf(doc, s.work) || String(doc.title || "").split(" - ")[s.host.test("kakuyomu.jp") ? 1 : 0] || "";
@@ -114,12 +119,12 @@
     return { ok: true, url: none.url, work: work.trim() || title, title: title, say: say };
   }
 
-  function nextLink(doc, href) {
+  function link(doc, href, key, words) {
     var s = site(href);
     if (!s) return null;
-    var found = first(doc, s.next)[0];
+    var found = first(doc, s[key])[0];
     if (!found) {
-      found = Array.prototype.filter.call(doc.querySelectorAll("a[href]"), function (a) { return NEXT_TEXT.test(a.textContent.trim()); })[0];
+      found = Array.prototype.filter.call(doc.querySelectorAll("a[href]"), function (a) { return words.test(a.textContent.trim()); })[0];
     }
     if (!found || !found.getAttribute("href")) return null;
     var to;
@@ -128,15 +133,56 @@
     return found;
   }
 
-  /* サイト自身の『次へ』を1回押す。無ければ何もしない */
-  function next(doc, href) {
-    var a = nextLink(doc, href);
+  /* サイト自身の『次へ』『前へ』を1回押す。無ければ何もしない */
+  function press(a) {
     if (!a) return false;
     a.click();
     return true;
   }
+  function next(doc, href) { return press(link(doc, href, "next", NEXT_TEXT)); }
+  function prev(doc, href) { return press(link(doc, href, "prev", PREV_TEXT)); }
 
-  var api = { read: read, next: next };
+  /* read() の index 番目の文が、ページのどこにあるか。{ a, b, at: その行の中の位置(0〜1) } */
+  function locate(doc, href, index) {
+    var s = site(href);
+    if (!s || index < 0) return null;
+    var body = first(doc, s.body);
+    if (!body.length) return null;
+    var head = first(doc, s.title)[0];
+    if (textOf(doc, s.title)) {
+      if (index === 0) return { a: head, b: head, at: .5 };
+      index--;
+    }
+    var raw = [];
+    body.forEach(function (e) { lines(e, raw); });
+    for (var i = 0; i < raw.length; i++) {
+      var part = [];
+      sentences(raw[i].t, part);
+      if (index < part.length) {
+        var all = 0, before = 0;
+        part.forEach(function (x, k) { all += x.length; if (k < index) before += x.length; });
+        return { a: raw[i].a, b: raw[i].b, at: all ? (before + part[index].length / 2) / all : .5 };
+      }
+      index -= part.length;
+    }
+    return null;
+  }
+
+  /* 読んでいる文が画面の真ん中に来るように動かす(位置を変えるだけで、ページは書き換えない) */
+  function show(win, doc, href, index) {
+    var p = locate(doc, href, index);
+    if (!p || !p.a) return false;
+    var r = doc.createRange();
+    r.setStartBefore(p.a);
+    r.setEndAfter(p.b);
+    var box = r.getBoundingClientRect();
+    if (!box.height) return false;
+    var calm = win.matchMedia && win.matchMedia("(prefers-reduced-motion:reduce)").matches;
+    win.scrollBy({ top: box.top + box.height * p.at - win.innerHeight / 2, behavior: calm ? "auto" : "smooth" });
+    return true;
+  }
+
+  var api = { read: read, next: next, prev: prev, show: show };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NvSite = api;
 })(typeof window !== "undefined" ? window : this);

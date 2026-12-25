@@ -11,11 +11,13 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.util.List;
 import org.json.JSONObject;
 
 /**
  * 画面(index.html)と読み上げの本体をつなぐ部品。
- * fetch / open / resume / work / text / play / pause / nextPage / prevPage / jump / options / status / outputs / setOutput
+ * fetch / open / resume / work / text / play / pause / nextPage / prevPage / chapter / jump / options / status / outputs / setOutput
+ * voices / preview / previewChime / words / setWord / siteFocus
  * lists / learn / forget / mark / unmark / sleep / catchBack
  * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo
  * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる)
@@ -54,6 +56,13 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     private void prefer(PluginCall call) {
         player.options(pageSize(call), rate(call), on(call, "hidden"));
         player.talk(on(call, "talk"));
+        player.titles = on(call, "titles");
+        player.voice(call.getString("engine", ""), call.getString("voice", ""), pitch(call));
+        player.chime(on(call, "chime"), call.getInt("chimeVolume", 40));
+    }
+
+    private static float pitch(PluginCall call) {
+        return Math.max(0.5f, Math.min(1.8f, call.getFloat("pitch", 1.0f)));
     }
 
     /** 作品を読み上げの側に置いて、頼まれた場所へ移り、頼まれていれば聴き始める */
@@ -254,6 +263,87 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     public void prevPage(PluginCall call) {
         player.prevPage();
         call.resolve(state());
+    }
+
+    /** 次の話・前の話。サイトを開いていて読み上げていないときは、表示中のページのリンクを1回押す */
+    @PluginMethod
+    public void chapter(final PluginCall call) {
+        final int dir = call.getInt("dir", 1);
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                Book b = player.book();
+                boolean reading = player.playing() && b != null && b.web() && site != null
+                        && site.showing(b.key.substring(Book.WEB.length()));
+                if (site != null && site.visible() && !reading) {
+                    player.pause();
+                    site.step(dir > 0);
+                } else {
+                    player.chapter(dir);
+                }
+                call.resolve(state());
+            }
+        });
+    }
+
+    /** 読んでいる文をサイトの画面の真ん中へ */
+    @PluginMethod
+    public void siteFocus(final PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.focus(call.getString("url", ""), call.getInt("sentence", 0));
+            }
+        });
+        call.resolve();
+    }
+
+    // ---- 声と音 ----
+
+    @PluginMethod
+    public void voices(final PluginCall call) {
+        player.voice(call.getString("engine", ""), call.getString("voice", ""), pitch(call));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                player.voices(new Player.VoiceList() {
+                    @Override
+                    public void got(List<String[]> engines, List<String> voices) {
+                        call.resolve(Reply.voices(engines, voices));
+                    }
+                });
+            }
+        }, "nv-voices").start();
+    }
+
+    /** 声の試し聴き */
+    @PluginMethod
+    public void preview(PluginCall call) {
+        player.preview("これは、この声の試し聴きです。今日は少し、遠くまで歩きました。", call.getString("engine", ""),
+                call.getString("voice", ""), pitch(call), rate(call));
+        call.resolve(state());
+    }
+
+    /** 次の話の音を鳴らしてみる */
+    @PluginMethod
+    public void previewChime(PluginCall call) {
+        player.chime(on(call, "chime"), call.getInt("chimeVolume", 40));
+        player.preview(null, "", "", 1f, 1f);
+        call.resolve(state());
+    }
+
+    // ---- 読み方の辞書 ----
+
+    @PluginMethod
+    public void words(PluginCall call) {
+        call.resolve(Reply.words(player));
+    }
+
+    @PluginMethod
+    public void setWord(PluginCall call) {
+        player.word("work".equals(call.getString("scope", "")), call.getString("word", ""),
+                call.getString("reading", ""), call.getString("from", ""));
+        call.resolve(Reply.words(player));
     }
 
     @PluginMethod
