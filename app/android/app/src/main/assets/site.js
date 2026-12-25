@@ -1,0 +1,142 @@
+/* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』を見つける。
+   ページは書き換えない(読むだけ。『次へ』はサイト自身のリンクを1回押すだけ)。取り出した文は端末の中だけで使う。
+   アプリの中のブラウザ(SiteView.java)がこのファイルを読み込んで使う。 */
+(function (root) {
+  "use strict";
+  var SPEAK = /[\p{L}\p{N}]/u, STOP = /[。！？!?]/, CLOSE = /[」』）\)】〉》〕］\]"'”’]/;
+  var BLOCK = /^(p|div|li|tr|table|ul|ol|section|article|blockquote|h[1-6])$/;
+  var SITES = [
+    {
+      host: /(^|\.)syosetu\.com$/,
+      /* 本文。前書き・後書き(作者の言葉)は読まない */
+      body: [".p-novel__body .p-novel__text:not(.p-novel__text--preface):not(.p-novel__text--afterword)", "#novel_honbun", ".p-novel__body"],
+      title: [".p-novel__title", ".novel_subtitle"],
+      work: [".c-announce-box a[href^='/n']"],
+      next: ["a.c-pager__item--next"]
+    },
+    {
+      host: /(^|\.)kakuyomu\.jp$/,
+      body: [".widget-episodeBody"],
+      title: [".widget-episodeTitle"],
+      work: ["#contentMain-header-workTitle", ".widget-workTitle"],
+      next: ["#contentMain-readNextEpisode", ".widget-episode-navigation-next a"]
+    }
+  ];
+  var NEXT_TEXT = /^(次へ|次の話|次のエピソード|次の話へ)\s*[>＞»→]*$/;
+
+  function site(href) {
+    var u;
+    try { u = new URL(href); } catch (e) { return null; }
+    if (u.protocol !== "https:") return null;
+    for (var i = 0; i < SITES.length; i++) if (SITES[i].host.test(u.hostname)) return SITES[i];
+    return null;
+  }
+  function first(doc, list) {
+    for (var i = 0; i < list.length; i++) {
+      var found = doc.querySelectorAll(list[i]);
+      if (found.length) return Array.prototype.slice.call(found);
+    }
+    return [];
+  }
+  function textOf(doc, list) {
+    var e = first(doc, list)[0];
+    return e ? e.textContent.replace(/\s+/g, " ").trim() : "";
+  }
+
+  /* ルビは読みを使う。傍点のように読みが記号だけのときは、元の字を読む */
+  function ruby(el) {
+    var base = "", read = "";
+    (function walk(n) {
+      for (var k = n.firstChild; k; k = k.nextSibling) {
+        if (k.nodeType === 3) base += k.nodeValue;
+        else if (k.nodeType === 1) {
+          var t = k.tagName.toLowerCase();
+          if (t === "rt") read += k.textContent;
+          else if (t !== "rp") walk(k);
+        }
+      }
+    })(el);
+    read = read.trim();
+    return SPEAK.test(read) ? read : base.trim();
+  }
+
+  function lines(el, out) {
+    var buf = "";
+    function end() { if (buf) out.push(buf); buf = ""; }
+    (function walk(node) {
+      for (var n = node.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3) { buf += n.nodeValue.replace(/[\r\n]+/g, ""); continue; }
+        if (n.nodeType !== 1) continue;
+        var t = n.tagName.toLowerCase();
+        if (t === "ruby") buf += ruby(n);
+        else if (t === "br") end();
+        else if (t === "script" || t === "style" || t === "rt" || t === "rp" || t === "noscript" || t === "iframe") continue;
+        else if (BLOCK.test(t)) { end(); walk(n); end(); }
+        else walk(n);
+      }
+    })(el);
+    end();
+  }
+
+  /* 1行を文に切る(。！？のあと。閉じかっこは前の文に付ける。長すぎる文は読点でも切る) */
+  function sentences(line, out) {
+    var cur = "", ended = false;
+    function push() {
+      var s = cur.replace(/^[\s　]+|[\s　]+$/g, "");
+      if (SPEAK.test(s)) out.push(s);
+      cur = "";
+    }
+    var chars = Array.from(line);
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      if (ended && !STOP.test(ch) && !CLOSE.test(ch)) {
+        if (!(CLOSE.test(cur.slice(-1)) && (ch === "と" || ch === "っ"))) push();
+        ended = false;
+      }
+      cur += ch;
+      if (STOP.test(ch) || (ch === "、" && cur.length > 100)) ended = true;
+    }
+    push();
+  }
+
+  function read(doc, href) {
+    var s = site(href), none = { ok: false, url: String(href).split("#")[0], work: "", title: "", say: [] };
+    if (!s) return none;
+    var body = first(doc, s.body);
+    if (!body.length) return none;
+    var raw = [], say = [];
+    body.forEach(function (e) { lines(e, raw); });
+    raw.forEach(function (l) { sentences(l, say); });
+    if (!say.length) return none;
+    var title = textOf(doc, s.title);
+    var work = textOf(doc, s.work) || String(doc.title || "").split(" - ")[s.host.test("kakuyomu.jp") ? 1 : 0] || "";
+    if (title) say.unshift(title);
+    return { ok: true, url: none.url, work: work.trim() || title, title: title, say: say };
+  }
+
+  function nextLink(doc, href) {
+    var s = site(href);
+    if (!s) return null;
+    var found = first(doc, s.next)[0];
+    if (!found) {
+      found = Array.prototype.filter.call(doc.querySelectorAll("a[href]"), function (a) { return NEXT_TEXT.test(a.textContent.trim()); })[0];
+    }
+    if (!found || !found.getAttribute("href")) return null;
+    var to;
+    try { to = new URL(found.getAttribute("href"), href); } catch (e) { return null; }
+    if (to.protocol !== "https:" || !site(to.href) || to.href.split("#")[0] === String(href).split("#")[0]) return null;
+    return found;
+  }
+
+  /* サイト自身の『次へ』を1回押す。無ければ何もしない */
+  function next(doc, href) {
+    var a = nextLink(doc, href);
+    if (!a) return false;
+    a.click();
+    return true;
+  }
+
+  var api = { read: read, next: next };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.NvSite = api;
+})(typeof window !== "undefined" ? window : this);

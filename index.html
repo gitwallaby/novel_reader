@@ -32,7 +32,12 @@ label{display:flex;gap:8px;align-items:center;justify-content:space-between}
 pre{white-space:pre-wrap;font:inherit;margin:8px 0 0}
 a{color:var(--ac)}
 body.nv-hide h1,body.nv-hide #author,body.nv-hide #page{visibility:hidden}
-body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
+body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about,body.nv-hide #siteInfo{display:none}
+body.nv-site header{padding:6px 12px}
+body.nv-site h1,body.nv-site #author,body.nv-site #toc{display:none}
+body.nv-site main{padding:0;min-height:0}
+body:not(.nv-site) #back,body:not(.nv-site) #siteInfo{display:none}
+body.nv-site #pos{margin-left:auto}
 </style>
 </head>
 <body>
@@ -40,7 +45,7 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
 <header>
   <h1 id="title"></h1>
   <div id="author"></div>
-  <div class="row"><select id="toc" class="grow" aria-label="目次" hidden></select><span id="pos" class="small"></span></div>
+  <div class="row"><button id="back" disabled>戻る</button><select id="toc" class="grow" aria-label="目次" hidden></select><span id="siteInfo" class="grow small"></span><span id="pos" class="small"></span></div>
 </header>
 <main id="page"></main>
 <div id="msg" role="status"></div>
@@ -49,26 +54,30 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
   <label>1ページの文の数 <select id="size"></select></label>
   <label>速さ <span class="row"><input id="rate" type="range" min="0.6" max="2" step="0.1"><span id="rateText"></span></span></label>
   <div id="work" class="row"><input id="url" class="grow" type="url" aria-label="青空文庫のXHTMLのアドレス"><button id="load">読み込む</button></div>
+  <label>なろうの公式API(題名と話数) <button id="api" aria-pressed="false">使わない</button></label>
   <details id="about"><summary>作品の情報</summary><pre id="info" class="small"></pre></details>
   <div class="row small"><a class="grow" href="https://www.aozora.gr.jp/">青空文庫</a><span id="ver"></span></div>
 </section>
 <footer>
+  <div id="sites" class="row" hidden><button id="narou" class="grow">なろう</button><button id="kakuyomu" class="grow">カクヨム</button></div>
   <div class="row"><button id="prev" class="grow">前のページ</button><button id="play" class="grow main">再生</button><button id="next" class="grow">次のページ</button></div>
-  <div class="row"><button id="hide" class="grow" aria-pressed="false">文字を隠す</button><button id="gear" class="grow" aria-expanded="false">設定</button></div>
+  <div class="row"><button id="hide" class="grow" aria-pressed="false">文字を隠す</button><button id="site" class="grow" aria-expanded="false">サイトで読む</button><button id="gear" class="grow" aria-expanded="false">設定</button></div>
 </footer>
 <script src="aozora.js"></script>
 <script>
 (function(){
   "use strict";
-  var VER = "202612242331";
+  var VER = "202612251114";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
   var $ = function(id){ return document.getElementById(id); };
   var get = function(k, d){ try{ var v = localStorage.getItem(k); return v === null ? d : v; }catch(e){ return d; } };
   var set = function(k, v){ try{ localStorage.setItem(k, v); }catch(e){} };
-  var work = null, st = { chapter:0, sentence:0, playing:false, reason:"" };
+  var work = null, st = { key:"", chapter:0, sentence:0, count:0, playing:false, reason:"" };
+  var site = false, api = get("nv_api", "0") === "1", pageUrl = "";
   var size = +get("nv_size", "3") || 3, rate = +get("nv_rate", "1") || 1, hide = get("nv_hide", "0") === "1";
-  var REASON = { no_output:"鳴らせる出力先がありません", route:"出力先が変わったので止めました", tts:"端末の読み上げを使えません", focus:"ほかの音を使っているので始められません" };
+  var REASON = { no_output:"鳴らせる出力先がありません", route:"出力先が変わったので止めました", tts:"端末の読み上げを使えません", focus:"ほかの音を使っているので始められません", web:"次の話を開けません" };
+  function isWeb(key){ return String(key || "").indexOf("web:") === 0; }
 
   function msg(t){ $("msg").textContent = t || ""; }
   function el(tag, text, cls){ var e = document.createElement(tag); if(text !== undefined) e.textContent = text; if(cls) e.className = cls; return e; }
@@ -77,6 +86,11 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
   function render(){
     $("play").textContent = st.playing ? "一時停止" : "再生";
     var page = $("page"); page.textContent = "";
+    /* サイトを表示している間と、サイトの話を読んでいる間は、場所は何ページ目かだけ */
+    if(site || isWeb(st.key)){
+      $("pos").textContent = isWeb(st.key) && st.count ? (Math.floor(st.sentence / size) + 1) + " / " + Math.ceil(st.count / size) : "";
+      return;
+    }
     if(!work){ $("pos").textContent = ""; return; }
     var c = work.chapters[st.chapter] || work.chapters[0];
     var start = st.sentence - st.sentence % size;
@@ -90,7 +104,7 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
   }
 
   function apply(s){
-    if(!s || !work || s.key !== work.key) return;
+    if(!s || !(isWeb(s.key) || (work && s.key === work.key))) return;
     var changed = s.reason !== st.reason || s.playing !== st.playing;
     st = s;
     if(changed){
@@ -122,7 +136,7 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
         var toc = $("toc"); toc.textContent = "";
         w.chapters.forEach(function(c, i){ toc.appendChild(el("option", c.title || String(i + 1))); });
         toc.hidden = w.chapters.length < 2;
-        st = { chapter:0, sentence:0, playing:false, reason:"" };
+        st = { key:url, chapter:0, sentence:0, count:0, playing:false, reason:"" };
         msg("");
         apply(s);
       });
@@ -155,28 +169,98 @@ body.nv-hide #toc,body.nv-hide #work,body.nv-hide #about{display:none}
     render();
   }
 
+  /* 小説サイトは、本文の場所にアプリの側のブラウザを重ねる */
+  function placeSite(){
+    if(!Nv || !site) return;
+    var r = $("page").getBoundingClientRect();
+    Nv.siteRect({ x:r.left, y:r.top, w:r.width, h:r.height, dpr:window.devicePixelRatio || 1 });
+  }
+  function showSites(on){
+    $("sites").hidden = !on;
+    $("site").setAttribute("aria-expanded", on ? "true" : "false");
+  }
+  function setSite(on){
+    site = on; pageUrl = "";
+    document.body.classList.toggle("nv-site", on);
+    $("site").textContent = on ? "閉じる" : "サイトで読む";
+    $("siteInfo").textContent = "";
+    showSites(false);
+    render();
+  }
+  function openSite(name){
+    if(!Nv){ msg("アプリで開いてください"); return; }
+    msg(""); openSettings(false); setSite(true);
+    Nv.siteOpen({ site:name, hidden:hide }).then(function(s){
+      if(s && s.key !== undefined){ st.playing = false; if(isWeb(s.key)) st = s; }
+      placeSite(); render();
+    }, function(){ setSite(false); msg("サイトを開けません"); });
+  }
+  function closeSite(){
+    if(!Nv || !site) return;
+    Nv.siteClose().then(function(){
+      setSite(false); msg("");
+      st = { key:"", chapter:0, sentence:0, count:0, playing:false, reason:"" };
+      render();
+      if(get("nv_url", "")) open(get("nv_url", ""));
+      else openSettings(true);
+    });
+  }
+  function playSite(){
+    msg("");
+    Nv.sitePlay(opts()).then(function(s){ st.reason = ""; apply(s); }, function(){ msg("このページの本文を取れません"); });
+  }
+  function sitePage(p){
+    if(!site || !p) return;
+    $("back").disabled = !p.canBack;
+    if(p.url === pageUrl) return;
+    pageUrl = p.url; msg(""); $("siteInfo").textContent = "";
+    if(!api) return;
+    Nv.narouInfo({ url:p.url }).then(function(i){
+      if(site && pageUrl === p.url && i && i.title) $("siteInfo").textContent = i.title + "(全" + i.episodes + "話)";
+    }, function(){});
+  }
+  function setApi(on){
+    api = on; set("nv_api", on ? "1" : "0");
+    $("api").textContent = on ? "使う" : "使わない";
+    $("api").setAttribute("aria-pressed", on ? "true" : "false");
+    if(!on) $("siteInfo").textContent = "";
+  }
+  /* 『次のページ』『前のページ』: サイトを開いている間は、サイトの話を読んでいるときだけ */
+  function turn(name){ if(!site || isWeb(st.key)) call(name); }
+
   for(var n = 1; n <= 6; n++){ var o = el("option", String(n)); o.value = n; $("size").appendChild(o); }
   $("size").value = size; $("rate").value = rate; $("rateText").textContent = rate.toFixed(1); $("ver").textContent = "版 " + VER;
   $("url").value = get("nv_url", DEFAULT_URL);
   setHide(hide);
+  setApi(api);
 
-  $("play").onclick = function(){ call(st.playing ? "pause" : "play"); };
-  $("prev").onclick = function(){ call("prevPage"); };
-  $("next").onclick = function(){ call("nextPage"); };
+  $("play").onclick = function(){ if(st.playing) call("pause"); else if(site) playSite(); else call("play"); };
+  $("prev").onclick = function(){ turn("prevPage"); };
+  $("next").onclick = function(){ turn("nextPage"); };
+  $("site").onclick = function(){ if(site) closeSite(); else showSites($("sites").hidden); };
+  $("narou").onclick = function(){ openSite("narou"); };
+  $("kakuyomu").onclick = function(){ openSite("kakuyomu"); };
+  $("back").onclick = function(){ if(Nv) Nv.siteBack(); };
+  $("api").onclick = function(){ setApi(!api); };
   $("hide").onclick = function(){ setHide(!hide); call("options", opts()); };
   $("gear").onclick = function(){ openSettings($("settings").hidden); };
   $("size").onchange = function(){ size = +this.value; set("nv_size", size); call("options", opts()); render(); };
   $("rate").oninput = function(){ $("rateText").textContent = (+this.value).toFixed(1); };
   $("rate").onchange = function(){ rate = +this.value; set("nv_rate", rate); call("options", opts()); };
   $("toc").onchange = function(){ call("jump", { chapter:this.selectedIndex, sentence:0 }); };
-  $("load").onclick = function(){ open($("url").value.trim()); };
+  $("load").onclick = function(){ if(site){ Nv.siteClose().then(function(){ setSite(false); open($("url").value.trim()); }); } else open($("url").value.trim()); };
 
   if(Nv){
     Nv.addListener("state", apply);
     Nv.addListener("outputs", showOutputs);
     document.addEventListener("visibilitychange", function(){ if(!document.hidden){ call("status"); if(!$("settings").hidden) refreshOutputs(); } });
-    if(get("nv_url", "")) open(get("nv_url", ""));
-    else openSettings(true);
+    Nv.addListener("site", sitePage);
+    Nv.addListener("siteLeave", closeSite);
+    if(window.ResizeObserver) new ResizeObserver(placeSite).observe($("page"));
+    window.addEventListener("resize", placeSite);
+    var first = function(){ if(get("nv_url", "")) open(get("nv_url", "")); else openSettings(true); };
+    /* サイトの話を読み上げている最中に画面が作り直されたときは、そのまま続ける */
+    Nv.status().then(function(s){ if(s && isWeb(s.key) && s.playing) apply(s); else first(); }, first);
   } else msg("アプリで開いてください");
 })();
 </script>

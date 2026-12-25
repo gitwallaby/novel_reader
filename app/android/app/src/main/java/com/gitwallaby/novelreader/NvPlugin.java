@@ -17,12 +17,14 @@ import org.json.JSONObject;
 
 /**
  * 画面(index.html)と読み上げの本体をつなぐ部品。
- * fetch / load / play / pause / nextPage / prevPage / jump / options / status / outputs / setOutput
- * イベント: state, outputs
+ * fetch / open / play / pause / nextPage / prevPage / jump / options / status / outputs / setOutput
+ * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo
+ * イベント: state, outputs, site(ページが開いた), siteLeave(戻るで閉じる)
  */
 @CapacitorPlugin(name = "Nv")
-public class NvPlugin extends Plugin implements Player.Listener {
+public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listener {
     private Player player;
+    private SiteView site;
     private boolean askedNotif = false;
 
     @Override
@@ -34,6 +36,8 @@ public class NvPlugin extends Plugin implements Player.Listener {
     @Override
     protected void handleOnDestroy() {
         if (player != null) player.removeListener(this);
+        if (site != null) site.destroy();
+        site = null;
         super.handleOnDestroy();
     }
 
@@ -122,9 +126,147 @@ public class NvPlugin extends Plugin implements Player.Listener {
     }
 
     @PluginMethod
-    public void options(PluginCall call) {
-        player.options(pageSize(call), rate(call), Boolean.TRUE.equals(call.getBoolean("hidden", false)));
+    public void options(final PluginCall call) {
+        final boolean hidden = Boolean.TRUE.equals(call.getBoolean("hidden", false));
+        player.options(pageSize(call), rate(call), hidden);
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.hidden(hidden);
+            }
+        });
         call.resolve(state());
+    }
+
+    // ---- 小説サイト ----
+
+    private void ui(Runnable r) {
+        getActivity().runOnUiThread(r);
+    }
+
+    @PluginMethod
+    public void siteOpen(final PluginCall call) {
+        final String url = "kakuyomu".equals(call.getString("site", "")) ? "https://kakuyomu.jp/" : "https://syosetu.com/";
+        player.pause();
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (site == null) {
+                        site = new SiteView(getActivity(), getBridge().getWebView(), player, NvPlugin.this);
+                    }
+                    site.open(url, Boolean.TRUE.equals(call.getBoolean("hidden", false)));
+                    call.resolve(state());
+                } catch (Exception e) {
+                    call.reject("サイトを開けません");
+                }
+            }
+        });
+    }
+
+    /** x, y, w, h は画面(index.html)の中の位置と大きさ、dpr はその1点が端末の何点か */
+    @PluginMethod
+    public void siteRect(final PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site == null) return;
+                float d = call.getFloat("dpr", 1f);
+                site.rect(call.getFloat("x", 0f) * d, call.getFloat("y", 0f) * d,
+                        Math.round(call.getFloat("w", 0f) * d), Math.round(call.getFloat("h", 0f) * d));
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void siteBack(PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.back();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void siteClose(PluginCall call) {
+        player.pause();
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.close();
+            }
+        });
+        call.resolve(state());
+    }
+
+    /** いま表示している話を読み上げる。同じ話なら続きから */
+    @PluginMethod
+    public void sitePlay(final PluginCall call) {
+        askNotifOnce();
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site == null) {
+                    call.reject("取れない");
+                    return;
+                }
+                site.read(new SiteView.Got() {
+                    @Override
+                    public void got(Book b) {
+                        if (b == null) {
+                            call.reject("取れない");
+                            return;
+                        }
+                        boolean hidden = Boolean.TRUE.equals(call.getBoolean("hidden", false));
+                        player.hidden = hidden;
+                        Book now = player.book();
+                        if (now == null || !now.key.equals(b.key) || now.sentenceCount() != b.sentenceCount()) {
+                            player.load(b, pageSize(call), rate(call));
+                        } else {
+                            player.options(pageSize(call), rate(call), hidden);
+                        }
+                        player.play();
+                        call.resolve(state());
+                    }
+                });
+            }
+        });
+    }
+
+    /** なろうの公式 API。題名と話数だけ(画面で『使う』にしたときだけ呼ばれる) */
+    @PluginMethod
+    public void narouInfo(final PluginCall call) {
+        final String url = call.getString("url", "");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    NarouApi.Info i = NarouApi.info(url);
+                    JSObject o = new JSObject();
+                    o.put("title", i == null ? "" : i.title);
+                    o.put("episodes", i == null ? 0 : i.episodes);
+                    call.resolve(o);
+                } catch (Exception e) {
+                    call.reject("取れない");
+                }
+            }
+        }, "nv-api").start();
+    }
+
+    @Override
+    public void onPage(String url, boolean canBack) {
+        JSObject o = new JSObject();
+        o.put("url", url);
+        o.put("canBack", canBack);
+        notifyListeners("site", o);
+    }
+
+    @Override
+    public void onLeave() {
+        notifyListeners("siteLeave", new JSObject());
     }
 
     @PluginMethod
@@ -149,6 +291,7 @@ public class NvPlugin extends Plugin implements Player.Listener {
         o.put("key", b == null ? "" : b.key);
         o.put("chapter", b == null ? 0 : b.chapter);
         o.put("sentence", b == null ? 0 : b.sentence);
+        o.put("count", b == null ? 0 : b.sentenceCount());
         o.put("playing", player.playing());
         o.put("reason", player.reason());
         return o;

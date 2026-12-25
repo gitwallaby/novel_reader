@@ -45,6 +45,13 @@ final class Player {
         void onOutputs();
     }
 
+    /** 小説サイトの次の話を開く役(SiteView) */
+    interface Follower {
+        void turn(int ticket, String key);
+
+        void step(String key);
+    }
+
     static final class Out {
         String key;
         String name;
@@ -70,6 +77,9 @@ final class Player {
     private Book book;
     private volatile boolean playing = false;
     private volatile int gen = 0;
+    /** 次の話を開くのを待っている時の gen。待っていなければ -1 */
+    private volatile int turning = -1;
+    private volatile Follower follower;
     private volatile String reason = "";
     private float rate = 1.0f;
     boolean hidden = false;
@@ -175,6 +185,44 @@ final class Player {
         return reason;
     }
 
+    synchronized void setFollower(Follower f) {
+        follower = f;
+    }
+
+    /** 次の話を開くのを、まだ待っているか */
+    boolean waiting(int ticket) {
+        return playing && ticket == gen && ticket == turning;
+    }
+
+    /** 小説サイトの話の終わりなら、次の話を頼む。頼んだ(待っている)なら true */
+    private synchronized boolean turnPage(int my) {
+        if (follower == null || book == null || !book.web()) return false;
+        if (turning != my) {
+            turning = my;
+            follower.turn(my, book.key);
+        }
+        return true;
+    }
+
+    /** 次の話が取れた。最初から読み続ける */
+    synchronized void follow(int ticket, Book b) {
+        if (!waiting(ticket)) return;
+        b.pageSize = book.pageSize;
+        book = b;
+        turning = -1;
+        save();
+        wake.acquire(4 * 60 * 60 * 1000L);
+        restart();
+        tellState();
+    }
+
+    void followFailed(int ticket, String why) {
+        synchronized (this) {
+            if (!waiting(ticket)) return;
+        }
+        stop(why);
+    }
+
     synchronized void load(Book b, int pageSize, float newRate) {
         stop("");
         book = b;
@@ -189,6 +237,8 @@ final class Player {
                 book.moveTo(0, 0);
             }
         }
+        // 小説サイトの話を読み終えたまま開き直したときは、最初から
+        if (book.web() && book.sentence >= book.sentenceCount() - 1) book.moveTo(0, 0);
         tellState();
     }
 
@@ -197,7 +247,8 @@ final class Player {
         if (book != null) book.pageSize = pageSize;
         if (newRate != rate) {
             rate = newRate;
-            if (playing) restart();
+            // 次の話を待っている間は、そのまま(開いた話から新しい速さになる)
+            if (playing && turning != gen) restart();
         }
         tellState();
     }
@@ -207,7 +258,20 @@ final class Player {
     }
 
     synchronized void nextPage() {
-        if (book != null && book.nextPage()) moved();
+        if (book == null) return;
+        if (book.nextPage()) {
+            moved();
+        } else if (playing) {
+            // いまの音を止めて、次の話へ(すでに待っていれば何もしない)
+            if (turning != gen && follower != null && book.web()) {
+                ++gen;
+                hush();
+                dropJobs();
+                turnPage(gen);
+            }
+        } else if (follower != null && book.web()) {
+            follower.step(book.key);
+        }
     }
 
     synchronized void prevPage() {
@@ -264,6 +328,7 @@ final class Player {
             boolean was = playing;
             playing = false;
             gen++;
+            turning = -1;
             hush();
             dropJobs();
             if (wake.isHeld()) wake.release();
@@ -336,7 +401,10 @@ final class Player {
             }
             synchronized (this) {
                 if (!alive(my)) return;
-                if (!book.advance()) break;
+                if (!book.advance()) {
+                    if (turnPage(my)) return;
+                    break;
+                }
                 save();
                 tellState();
             }

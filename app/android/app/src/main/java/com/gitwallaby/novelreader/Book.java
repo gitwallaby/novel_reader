@@ -7,6 +7,9 @@ import java.util.List;
  * 話(chapter)ごとの文の並び。ページ=数文のまとまり。話の終わりの次は、次の話の最初。
  */
 final class Book {
+    /** 小説サイトのページから作った作品の目印(後ろはページのアドレス) */
+    static final String WEB = "web:";
+
     static final class Chapter {
         final String title;
         final String[] say;
@@ -32,6 +35,15 @@ final class Book {
 
     int chapterCount() {
         return chapters.length;
+    }
+
+    boolean web() {
+        return key.startsWith(WEB);
+    }
+
+    /** いまの話の文の数 */
+    int sentenceCount() {
+        return chapters.length == 0 ? 0 : chapters[chapter].say.length;
     }
 
     String chapterTitle() {
