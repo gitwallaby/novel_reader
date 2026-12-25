@@ -4,9 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
@@ -18,24 +15,14 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.json.JSONTokener;
 
 /**
  * 小説サイトをそのまま表示する、アプリの中のブラウザ。画面(index.html)の本文の場所に重ねて置く。
  * ページは加工しない。サイト側へアプリの機能は一切見せない(JavaScript の橋渡しを足さない)。
- * 読み上げる文は、表示中のページから端末の中だけで取り出し、保存も送信もしない。
- * 『次へ』は、1話を読み終えてから、そのサイト自身のリンクを1回だけ押す(先読み・巡回はしない)。
- * 『文字を隠す』は、上に無地の板をかぶせるだけ。
+ * 読み上げる文は、表示中のページから端末の中だけで取り出し(SiteScript)、保存も送信もしない。
+ * 次の話へ進むのは SiteTurner。『文字を隠す』は、上に無地の板をかぶせるだけ。
  */
-final class SiteView implements Player.Follower {
+final class SiteView {
     interface Listener {
         /** ページが開き終わった */
         void onPage(String url, boolean canBack);
@@ -49,22 +36,17 @@ final class SiteView implements Player.Follower {
         void got(Book book);
     }
 
-    private static final long WAIT_BEFORE = 2000;
-    private static final long MIN_GAP = 15000;
-    private static final long LOAD_LIMIT = 30000;
-
     private final AppCompatActivity activity;
     private final View appView;
     private final Player player;
     private final Listener listener;
-    private final Handler main = new Handler(Looper.getMainLooper());
+    private final SiteScript script;
+    private final SiteTurner turner;
     private final OnBackPressedCallback back;
 
     private FrameLayout frame;
     private WebView web;
     private View cover;
-    private String script;
-    private long lastTurn = 0;
     private float left, top;
 
     SiteView(AppCompatActivity activity, View appView, Player player, Listener listener) {
@@ -72,6 +54,8 @@ final class SiteView implements Player.Follower {
         this.appView = appView;
         this.player = player;
         this.listener = listener;
+        script = new SiteScript(activity);
+        turner = new SiteTurner(this, player);
         back = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
@@ -154,7 +138,7 @@ final class SiteView implements Player.Follower {
                 place();
             }
         });
-        player.setFollower(this);
+        player.setFollower(turner);
     }
 
     void open(String url, boolean hidden) {
@@ -209,7 +193,7 @@ final class SiteView implements Player.Follower {
     void destroy() {
         player.setFollower(null);
         back.setEnabled(false);
-        main.removeCallbacksAndMessages(null);
+        turner.cancel();
         if (frame != null) {
             ViewGroup parent = (ViewGroup) frame.getParent();
             if (parent != null) parent.removeView(frame);
@@ -221,147 +205,31 @@ final class SiteView implements Player.Follower {
         cover = null;
     }
 
-    // ---- 取り出し ----
+    // ---- ページの様子と操作(取り出しと次の話で使う) ----
 
-    private String script() throws IOException {
-        if (script == null) {
-            InputStream in = activity.getAssets().open("site.js");
-            try {
-                ByteArrayOutputStream o = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
-                script = o.toString("UTF-8");
-            } finally {
-                in.close();
-            }
-        }
-        return script;
+    boolean open() {
+        return web != null;
     }
 
-    private void run(String expression, ValueCallback<String> cb) {
-        try {
-            // module を関数の中に作り、開いているページには何も残さない
-            web.evaluateJavascript("(function(){var module={exports:{}};\n" + script() + "\nreturn " + expression + ";})()", cb);
-        } catch (IOException e) {
-            cb.onReceiveValue("null");
-        }
+    boolean loaded() {
+        return web != null && web.getProgress() >= 100;
     }
 
-    void read(final Got got) {
+    /** そのアドレスのページを開いたままか */
+    boolean showing(String from) {
+        return web != null && from.equals(url());
+    }
+
+    /** 表示中の話を取り出す。小説サイトでなければ null */
+    void read(Got got) {
         if (web == null || !allowedHost(web.getUrl() == null ? null : Uri.parse(web.getUrl()))) {
             got.got(null);
             return;
         }
-        run("JSON.stringify(module.exports.read(document,location.href))", new ValueCallback<String>() {
-            @Override
-            public void onReceiveValue(String value) {
-                got.got(book(value));
-            }
-        });
+        script.read(web, got);
     }
 
-    private static Book book(String value) {
-        try {
-            Object s = new JSONTokener(value).nextValue();
-            JSONObject o = new JSONObject((String) s);
-            if (!o.getBoolean("ok")) return null;
-            JSONArray say = o.getJSONArray("say");
-            String[] a = new String[say.length()];
-            for (int i = 0; i < a.length; i++) a[i] = say.getString(i);
-            List<Book.Chapter> list = new ArrayList<Book.Chapter>(
-                    Collections.singletonList(new Book.Chapter(o.optString("title", ""), a)));
-            return new Book(Book.WEB + o.getString("url"), o.optString("work", ""), list);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    // ---- 次の話 ----
-
-    private boolean onPage(String from) {
-        return web != null && from.equals(url());
-    }
-
-    /** 読み終えた(または最後で『次のページ』を押した)。どのスレッドから呼んでもよい */
-    @Override
-    public void turn(final int ticket, final String key) {
-        main.post(new Runnable() {
-            @Override
-            public void run() {
-                final String from = key.substring(Book.WEB.length());
-                // 読み上げている話のページを開いたままでなければ、勝手に押さない
-                if (!onPage(from)) {
-                    player.followFailed(ticket, "end");
-                    return;
-                }
-                long wait = Math.max(WAIT_BEFORE, lastTurn + MIN_GAP - SystemClock.elapsedRealtime());
-                main.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!player.waiting(ticket)) return;
-                        if (!onPage(from)) {
-                            player.followFailed(ticket, "end");
-                            return;
-                        }
-                        press(new ValueCallback<String>() {
-                            @Override
-                            public void onReceiveValue(String value) {
-                                if ("true".equals(value)) await(ticket, from, SystemClock.elapsedRealtime() + LOAD_LIMIT);
-                                else player.followFailed(ticket, "end");
-                            }
-                        });
-                    }
-                }, wait);
-            }
-        });
-    }
-
-    /** 止まっているときに最後で『次のページ』を押した: サイトの『次へ』を押すだけ */
-    @Override
-    public void step(final String key) {
-        main.post(new Runnable() {
-            @Override
-            public void run() {
-                if (onPage(key.substring(Book.WEB.length())) && SystemClock.elapsedRealtime() - lastTurn > WAIT_BEFORE) {
-                    press(null);
-                }
-            }
-        });
-    }
-
-    private void press(final ValueCallback<String> then) {
-        lastTurn = SystemClock.elapsedRealtime();
-        run("module.exports.next(document,location.href)", new ValueCallback<String>() {
-            @Override
-            public void onReceiveValue(String value) {
-                if (then != null) then.onReceiveValue(value);
-            }
-        });
-    }
-
-    /** 次の話が開くのを待って取り出す */
-    private void await(final int ticket, final String from, final long limit) {
-        main.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (web == null || !player.waiting(ticket)) return;
-                if (SystemClock.elapsedRealtime() > limit) {
-                    player.followFailed(ticket, "web");
-                    return;
-                }
-                if (web.getProgress() < 100 || from.equals(url())) {
-                    await(ticket, from, limit);
-                    return;
-                }
-                read(new Got() {
-                    @Override
-                    public void got(Book b) {
-                        if (b == null || b.key.equals(Book.WEB + from)) await(ticket, from, limit);
-                        else player.follow(ticket, b);
-                    }
-                });
-            }
-        }, 700);
+    void pressNext(ValueCallback<String> then) {
+        script.next(web, then);
     }
 }

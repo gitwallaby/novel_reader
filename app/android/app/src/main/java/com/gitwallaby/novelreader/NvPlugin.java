@@ -299,7 +299,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     private JSObject outputList() {
         JSArray a = new JSArray();
-        for (Player.Out out : player.outputs()) {
+        for (Routes.Out out : player.outputs()) {
             JSObject o = new JSObject();
             o.put("key", out.key);
             o.put("name", out.name);

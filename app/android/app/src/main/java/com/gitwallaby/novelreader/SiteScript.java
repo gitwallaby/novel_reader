@@ -1,0 +1,79 @@
+package com.gitwallaby.novelreader;
+
+import android.webkit.ValueCallback;
+import android.webkit.WebView;
+import androidx.appcompat.app.AppCompatActivity;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+/** 部品: 表示中のページで site.js を動かす(本文を取り出す・『次へ』を押す)。ページには何も残さない */
+final class SiteScript {
+    private final AppCompatActivity activity;
+    private String script;
+
+    SiteScript(AppCompatActivity activity) {
+        this.activity = activity;
+    }
+
+    private String script() throws IOException {
+        if (script == null) {
+            InputStream in = activity.getAssets().open("site.js");
+            try {
+                ByteArrayOutputStream o = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                script = o.toString("UTF-8");
+            } finally {
+                in.close();
+            }
+        }
+        return script;
+    }
+
+    private void run(WebView web, String expression, ValueCallback<String> cb) {
+        try {
+            // module を関数の中に作り、開いているページには何も残さない
+            web.evaluateJavascript("(function(){var module={exports:{}};\n" + script() + "\nreturn " + expression + ";})()", cb);
+        } catch (IOException e) {
+            cb.onReceiveValue("null");
+        }
+    }
+
+    void read(WebView web, final SiteView.Got got) {
+        run(web, "JSON.stringify(module.exports.read(document,location.href))", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                got.got(book(value));
+            }
+        });
+    }
+
+    /** サイト自身の『次へ』を1回押す。押せたら "true" */
+    void next(WebView web, ValueCallback<String> cb) {
+        run(web, "module.exports.next(document,location.href)", cb);
+    }
+
+    private static Book book(String value) {
+        try {
+            Object s = new JSONTokener(value).nextValue();
+            JSONObject o = new JSONObject((String) s);
+            if (!o.getBoolean("ok")) return null;
+            JSONArray say = o.getJSONArray("say");
+            String[] a = new String[say.length()];
+            for (int i = 0; i < a.length; i++) a[i] = say.getString(i);
+            List<Book.Chapter> list = new ArrayList<Book.Chapter>(
+                    Collections.singletonList(new Book.Chapter(o.optString("title", ""), a)));
+            return new Book(Book.WEB + o.getString("url"), o.optString("work", ""), list);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
