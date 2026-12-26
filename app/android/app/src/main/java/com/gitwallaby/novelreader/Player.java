@@ -169,7 +169,8 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         if (!waiting(ticket)) return;
         b.pageSize = book.pageSize;
         book = b;
-        reading.announce = episodes.arrived();
+        episodes.arrived();
+        reading.announce = true;
         notebook.moved(book, true);
         wake.acquire(4 * 60 * 60 * 1000L);
         restart();
@@ -231,8 +232,9 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         if (again) restart();
     }
 
-    synchronized void chime(boolean on, int volume) {
-        style.chime = on;
+    synchronized void chime(boolean start, boolean end, int volume) {
+        style.chime = start;
+        style.chimeEnd = end;
         style.chimeVolume = volume;
     }
 
@@ -250,7 +252,7 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
 
     // ---- 試し聴き ----
 
-    /** 声の試し聴き(say)や、次の話の音(say が null)を1回鳴らす */
+    /** 声の試し聴き(say)や、読み始め・読み終わりの音(say が null)を1回鳴らす */
     void preview(String say, String tryEngine, String tryVoice, float tryPitch, float tryRate) {
         stop("");
         synchronized (this) {
@@ -341,6 +343,12 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
     }
 
     synchronized void jump(int c, int s) {
+        jump(c, s, false);
+    }
+
+    /** cue=文を押した・目次で選んだ(読み上げ中でも、読み始めの音から) */
+    synchronized void jump(int c, int s, boolean cue) {
+        if (cue) reading.announce = true;
         moves.jump(c, s);
     }
 
@@ -364,7 +372,7 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
             focus.take();
         }
         run.playing = true;
-        reading.announce = false;
+        reading.announce = true;
         run.reason = "";
         // 止めている間に時間がきていたタイマーは、もう使わない
         if (sleep.due(SystemClock.elapsedRealtime())) sleep.clear();

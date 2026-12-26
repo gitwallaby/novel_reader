@@ -31,7 +31,7 @@ final class Reading {
     private final Notebook notebook;
     private final Style style;
 
-    /** 次に読む前に、次の話の音を1回鳴らす */
+    /** 次に読む前に、読み始めの音を1回鳴らす */
     boolean announce = false;
 
     Reading(Object lock, Host host, Run run, Speech speech, Speaker speaker, Words words, Sleep sleep, Notebook notebook,
@@ -102,20 +102,17 @@ final class Reading {
                     if (style.talk) nextParts = words.apply(id, book.parts(n[0], n[1]));
                 }
                 r = style.rate;
-                if (announce && style.chiming()) sound = style.chimeFile();
+                if (announce && style.starting()) sound = style.startSound();
                 announce = false;
             }
-            if (sound != null) {
-                String bad = speaker.play(sound, session);
-                if (bad != null) {
-                    if (run.alive(my)) host.stop(bad);
-                    return;
-                }
-                if (!run.alive(my)) return;
-            }
+            // 音声作りを先に頼んでから、読み始めの音を鳴らす(音のあとの待ちを短くする)
+            Speech.Job job = null;
             if (say.length() > 0) {
-                Speech.Job job = synth(say, r, parts, my);
+                job = synth(say, r, parts, my);
                 if (next != null && next.length() > 0) synth(next, r, nextParts, my);
+            }
+            if (sound != null && !ring(sound, session, my)) return;
+            if (say.length() > 0) {
                 boolean made = job != null && speech.await(job, wanted);
                 if (!made && parts != null && run.alive(my)) {
                     // 声を分けて作れない端末では、1つの声で読む
@@ -133,6 +130,15 @@ final class Reading {
                     return;
                 }
             }
+            // 話の最後まで読んだら、読み終わりの音(次の話へ進む前に)
+            File ending = null;
+            synchronized (lock) {
+                if (!run.alive(my)) return;
+                Book book = host.book();
+                int[] n = book.following(book.chapter, book.sentence);
+                if ((n == null || n[0] != book.chapter) && style.ending()) ending = style.endSound();
+            }
+            if (ending != null && !ring(ending, session, my)) return;
             synchronized (lock) {
                 if (!run.alive(my)) return;
                 Book book = host.book();
@@ -152,6 +158,16 @@ final class Reading {
             }
         }
         if (run.alive(my)) host.stop(end);
+    }
+
+    /** 短い音を最後まで鳴らす。止まった・操作されたら false */
+    private boolean ring(File sound, Speaker.Session session, int my) {
+        String bad = speaker.play(sound, session);
+        if (bad != null) {
+            if (run.alive(my)) host.stop(bad);
+            return false;
+        }
+        return run.alive(my);
     }
 
     /** 止めた後や操作の後の古い流れには、音声ファイル作りを頼ませない */

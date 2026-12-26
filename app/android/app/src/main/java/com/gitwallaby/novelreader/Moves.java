@@ -75,7 +75,7 @@ final class Moves {
             to = book.chapter;
         }
         book.moveTo(to, 0);
-        reading.announce = run.playing && dir > 0;
+        reading.announce = run.playing;
         moved();
     }
 

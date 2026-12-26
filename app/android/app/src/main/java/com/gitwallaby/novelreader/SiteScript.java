@@ -13,7 +13,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-/** 部品: 表示中のページで site.js を動かす(本文を取り出す・『次へ』を押す・押した所の文を探す)。ページには何も残さない */
+/** 部品: 表示中のページで site.js を動かす(本文を取り出す・『次へ』を押す・押した所の文を探す・目次を読む)。ページには何も残さない */
 final class SiteScript {
     private final AppCompatActivity activity;
     private String script;
@@ -54,6 +54,11 @@ final class SiteScript {
                 got.got(book(value));
             }
         });
+    }
+
+    /** 目次のページの、話の一覧(JSON の字) */
+    void contents(WebView web, ValueCallback<String> cb) {
+        run(web, "JSON.stringify(module.exports.contents(document,location.href))", cb);
     }
 
     /** サイト自身の『次へ』(forward)か『前へ』を1回押す。押せたら "true" */

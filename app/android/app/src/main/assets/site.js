@@ -1,4 +1,4 @@
-/* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』『前へ』を見つける。
+/* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』『前へ』を見つける。作品の目次のページからは、話の一覧を読み取る。
    ページは書き換えない(読むだけ。『次へ』『前へ』はサイト自身のリンクを1回押すだけ。読んでいる所へは表示の位置を動かすだけ)。取り出した文は端末の中だけで使う。
    アプリの中のブラウザ(SiteView.java)がこのファイルを読み込んで使う。 */
 (function (root) {
@@ -13,7 +13,8 @@
       title: [".p-novel__title", ".novel_subtitle"],
       work: [".c-announce-box a[href^='/n']"],
       next: ["a.c-pager__item--next"],
-      prev: ["a.c-pager__item--before"]
+      prev: ["a.c-pager__item--before"],
+      contents: narouContents
     },
     {
       host: /(^|\.)kakuyomu\.jp$/,
@@ -21,7 +22,8 @@
       title: [".widget-episodeTitle"],
       work: ["#contentMain-header-workTitle", ".widget-workTitle"],
       next: ["#contentMain-readNextEpisode", ".widget-episode-navigation-next a"],
-      prev: ["#contentMain-readPreviousEpisode", ".widget-episode-navigation-prev a"]
+      prev: ["#contentMain-readPreviousEpisode", ".widget-episode-navigation-prev a"],
+      contents: kakuyomuContents
     }
   ];
   var NEXT_TEXT = /^(次へ|次の話|次のエピソード|次の話へ)\s*[>＞»→]*$/;
@@ -240,7 +242,87 @@
     return found === null ? -1 : found;
   }
 
-  var api = { read: read, next: next, prev: prev, show: show, at: at };
+  /* ---- 目次 ----
+     返す形: { ok, list:[{ n: 話の番号, u: アドレス, t: 題名 }], page, last(目次のページの数), partial(一部だけかもしれない) } */
+  function nothing() { return { ok: false, list: [], page: 1, last: 1, partial: false }; }
+  function plain(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+
+  /* 同じサイトの中の、道が path に合うリンク。同じ行き先が2つあれば後の方(上の『1話目から読む』などより、一覧の方を使う) */
+  function links(doc, href, selector, path) {
+    var here = new URL(href), found = new Map();
+    Array.prototype.forEach.call(doc.querySelectorAll(selector), function (a) {
+      var to;
+      try { to = new URL(a.getAttribute("href"), href); } catch (e) { return; }
+      var m = to.protocol === "https:" && to.hostname === here.hostname && path.exec(to.pathname);
+      if (!m) return;
+      var u = "https://" + to.hostname + to.pathname;
+      found.delete(u);
+      found.set(u, { u: u, id: m[1], a: a });
+    });
+    return Array.from(found.values());
+  }
+
+  /* なろう: 目次は1ページに100話ずつ(?p=2 …)。話の番号はアドレスの数字 */
+  function narouContents(doc, href) {
+    var here = new URL(href), code = (/^\/(n[0-9]+[a-z]+)(\/|$)/.exec(here.pathname) || [])[1];
+    if (!code) return nothing();
+    var path = new RegExp("^/" + code + "/([0-9]+)/?$");
+    var found = links(doc, href, ".p-eplist__subtitle[href], .novel_sublist2 .subtitle a[href]", path);
+    if (!found.length) found = links(doc, href, "a[href]", path);
+    var list = found.map(function (f) { return { n: +f.id, u: f.u, t: plain(f.a.textContent) }; });
+    list.sort(function (a, b) { return a.n - b.n; });
+    var page = +here.searchParams.get("p") || 1, last = page;
+    Array.prototype.forEach.call(doc.querySelectorAll("a[href]"), function (a) {
+      var to;
+      try { to = new URL(a.getAttribute("href"), href); } catch (e) { return; }
+      if (to.hostname === here.hostname && to.pathname.replace(/\/$/, "") === "/" + code) last = Math.max(last, +to.searchParams.get("p") || 1);
+    });
+    return { ok: list.length > 0, list: list, page: page, last: last, partial: false };
+  }
+
+  /* カクヨム: 画面の一覧は章がたたまれていることがあるので、ページに入っている目次の控え(__NEXT_DATA__)を先に使う */
+  function kakuyomuState(doc, work) {
+    var holder = doc.getElementById("__NEXT_DATA__"), state;
+    try { state = JSON.parse(holder.textContent).props.pageProps.__APOLLO_STATE__; } catch (e) { return []; }
+    var top = state && state["Work:" + work];
+    if (!top) return [];
+    var key = top.tableOfContentsV2 ? "tableOfContentsV2" : Object.keys(top).filter(function (k) { return /^tableOfContents/.test(k); })[0];
+    var out = [], seen = {};
+    (function walk(v) {
+      if (Array.isArray(v)) { v.forEach(walk); return; }
+      if (!v || typeof v !== "object") return;
+      var ref = v.__ref;
+      if (!ref) { Object.keys(v).forEach(function (k) { walk(v[k]); }); return; }
+      if (seen[ref] || /^Work:/.test(ref) || !state[ref]) return;
+      seen[ref] = true;
+      var o = state[ref];
+      if (!/^Episode:/.test(ref)) { walk(o); return; }
+      if (/^[0-9]+$/.test(o.id)) out.push({ u: "https://kakuyomu.jp/works/" + work + "/episodes/" + o.id, t: plain(o.title) });
+    })(key ? top[key] : null);
+    return out;
+  }
+
+  function kakuyomuContents(doc, href) {
+    var work = (/^\/works\/([0-9]+)(\/|$)/.exec(new URL(href).pathname) || [])[1];
+    if (!work) return nothing();
+    var list = kakuyomuState(doc, work), partial = false;
+    if (!list.length) {
+      partial = true;
+      list = links(doc, href, "a[href]", new RegExp("^/works/" + work + "/episodes/([0-9]+)/?$")).map(function (f) {
+        var title = f.a.querySelector("[class*=itle]");
+        return { u: f.u, t: plain((title || f.a).textContent) };
+      });
+    }
+    list.forEach(function (x, i) { x.n = i + 1; });
+    return { ok: list.length > 0, list: list, page: 1, last: 1, partial: partial };
+  }
+
+  function contents(doc, href) {
+    var s = site(href);
+    return s ? s.contents(doc, href) : nothing();
+  }
+
+  var api = { read: read, next: next, prev: prev, show: show, at: at, contents: contents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NvSite = api;
 })(typeof window !== "undefined" ? window : this);

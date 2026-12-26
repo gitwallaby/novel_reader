@@ -228,6 +228,13 @@ final class SiteView {
         cover.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
+    /** 目次の一覧を重ねている間は、ページを隠して(大きさは変えない)、端末の『戻る』も一覧に渡す */
+    void away(boolean on) {
+        if (frame == null || frame.getVisibility() == View.GONE) return;
+        frame.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+        back.setEnabled(!on);
+    }
+
     void close() {
         opener.cancel();
         back.setEnabled(false);

@@ -19,7 +19,7 @@ import org.json.JSONObject;
  * fetch / open / resume / work / text / play / pause / nextPage / prevPage / chapter / jump / options / status / outputs / setOutput
  * voices / preview / previewChime / words / setWord / siteFocus
  * lists / learn / forget / mark / unmark / sleep / catchBack
- * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo / shield
+ * siteOpen / siteRect / siteAway / siteBack / siteClose / sitePlay / siteContents / narouInfo / shield
  * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる),
  *           siteDrag(サイトの画面をなぞった), siteTap(本文の文を押した)
  */
@@ -27,6 +27,7 @@ import org.json.JSONObject;
 public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listener {
     private Player player;
     private SiteView site;
+    private SiteToc toc;
     private Library library;
     private OnBackPressedCallback back;
     private boolean askedNotif = false;
@@ -59,7 +60,11 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         player.options(pageSize(call), rate(call), on(call, "hidden"));
         player.talk(on(call, "talk"));
         player.voice(call.getString("engine", ""), call.getString("voice", ""), pitch(call));
-        player.chime(on(call, "chime"), call.getInt("chimeVolume", 40));
+        chime(call);
+    }
+
+    private void chime(PluginCall call) {
+        player.chime(on(call, "chime"), on(call, "chimeEnd"), call.getInt("chimeVolume", 40));
     }
 
     private static float pitch(PluginCall call) {
@@ -75,7 +80,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         if (!same) player.load(b, pageSize(call), rate(call), resume);
         else if (resume && !b.web() && !player.playing() && now.atEnd()) player.jump(0, 0);
         prefer(call);
-        if (call.getData().has("sentence")) player.jump(call.getInt("chapter", 0), call.getInt("sentence", 0));
+        if (call.getData().has("sentence")) player.jump(call.getInt("chapter", 0), call.getInt("sentence", 0), on(call, "cue"));
         if (on(call, "play")) {
             askNotifOnce();
             player.play();
@@ -85,6 +90,8 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     @Override
     protected void handleOnDestroy() {
         if (player != null) player.removeListener(this);
+        if (toc != null) toc.cancel();
+        toc = null;
         if (site != null) site.destroy();
         site = null;
         super.handleOnDestroy();
@@ -348,10 +355,10 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         call.resolve(state());
     }
 
-    /** 次の話の音を鳴らしてみる */
+    /** 読み始め・読み終わりの音を鳴らしてみる */
     @PluginMethod
     public void previewChime(PluginCall call) {
-        player.chime(on(call, "chime"), call.getInt("chimeVolume", 40));
+        chime(call);
         player.preview(null, "", "", 1f, 1f);
         call.resolve(state());
     }
@@ -372,7 +379,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     @PluginMethod
     public void jump(PluginCall call) {
-        player.jump(call.getInt("chapter", 0), call.getInt("sentence", 0));
+        player.jump(call.getInt("chapter", 0), call.getInt("sentence", 0), on(call, "cue"));
         call.resolve(state());
     }
 
@@ -445,6 +452,44 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
             }
         });
         call.resolve();
+    }
+
+    /** 目次の一覧を重ねている間は、サイトのページを隠す(on) */
+    @PluginMethod
+    public void siteAway(final PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.away(on(call, "on"));
+            }
+        });
+        call.resolve();
+    }
+
+    /** 作品の目次のページを読んで、話の一覧を返す(ページは画面に出さない) */
+    @PluginMethod
+    public void siteContents(final PluginCall call) {
+        final String url = call.getString("url", "");
+        if (!SiteView.allowedHost(Uri.parse(url))) {
+            call.reject("取れない");
+            return;
+        }
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (toc == null) toc = new SiteToc(getActivity());
+                toc.read(url, new SiteToc.Got() {
+                    @Override
+                    public void got(String json) {
+                        try {
+                            call.resolve(new JSObject(json));
+                        } catch (Exception e) {
+                            call.reject("取れない");
+                        }
+                    }
+                });
+            }
+        });
     }
 
     @PluginMethod

@@ -9,8 +9,6 @@ final class Episodes {
     private volatile Player.Follower follower;
     /** 次の話を開くのを待っている時の番号。待っていなければ -1 */
     private volatile int turning = -1;
-    /** 開こうとしているのが次の話か(前の話のときは、音を鳴らさない) */
-    private boolean forward = true;
 
     Episodes(Run run) {
         this.run = run;
@@ -53,7 +51,6 @@ final class Episodes {
     /** 読み上げながら、次の話(next)か前の話を頼む */
     void ask(int my, String key, boolean next) {
         turning = my;
-        forward = next;
         if (next) follower.turn(my, key);
         else ((Player.Returner) follower).turnBack(my, key);
     }
@@ -64,11 +61,9 @@ final class Episodes {
         else ((Player.Returner) follower).stepBack(key);
     }
 
-    /** 頼んだ話が届いた。次の話なら true(音を鳴らす) */
-    boolean arrived() {
-        boolean next = turning == run.gen && forward;
+    /** 頼んだ話が届いた */
+    void arrived() {
         turning = -1;
-        return next;
     }
 
     void clear() {

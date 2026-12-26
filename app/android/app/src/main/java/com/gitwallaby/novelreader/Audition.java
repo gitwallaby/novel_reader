@@ -3,7 +3,7 @@ package com.gitwallaby.novelreader;
 import java.io.File;
 
 /**
- * 部品: 声の試し聴きと、次の話の音を1回だけ鳴らす。出力先の決まりは読み上げと同じ(鳴らすのは Speaker だけ)。
+ * 部品: 声の試し聴きと、読み始め・読み終わりの音を1回だけ鳴らす。出力先の決まりは読み上げと同じ(鳴らすのは Speaker だけ)。
  * start と end は、持ち主(Player)の鍵の中から呼ぶ。
  */
 final class Audition {
@@ -46,7 +46,7 @@ final class Audition {
         return was;
     }
 
-    /** say=読ませる字(null なら次の話の音) */
+    /** say=読ませる字(null なら読み始めの音と読み終わりの音) */
     void start(final String say, String engine, String voice, float pitch, final float rate) {
         routes.remember();
         if (routes.pick() == null) {
@@ -85,8 +85,10 @@ final class Audition {
         };
         String bad = null;
         if (say == null) {
-            File f = style.chimeFile();
-            if (f != null) bad = speaker.play(f, session);
+            // 聞き比べられるように、読み始めの音、読み終わりの音の順
+            for (File f : new File[] { style.startSound(), style.endSound() }) {
+                if (f != null && bad == null && run.current(my)) bad = speaker.play(f, session);
+            }
         } else {
             Wanted wanted = new Wanted() {
                 @Override
