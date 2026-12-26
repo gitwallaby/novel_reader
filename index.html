@@ -64,6 +64,7 @@ h2{font-size:var(--f1);color:var(--sub);margin:var(--s1) 0 0}
 /* 聴く画面 */
 #lines{padding:50vh var(--s2)}
 #lines p{margin:0;padding:var(--s1) var(--s2);border-radius:var(--r1);color:var(--sub);line-height:1.8;cursor:pointer}
+#lines p.head{margin-top:var(--s3)}
 #lines p.now{color:var(--fg);background:var(--soft);font-size:var(--f3);line-height:1.7}
 .keys{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:var(--s1);align-items:stretch}
 #tools button{padding-left:var(--s1);padding-right:var(--s1)}
@@ -78,12 +79,23 @@ body:not(.nv-site) #back,body:not(.nv-site) #siteInfo{display:none}
 body.nv-fold header[data-on="listen"],body.nv-fold #full{display:none!important}
 body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
 #mini{padding-top:var(--s1);padding-bottom:var(--s1)}
+#miniTop button,#miniRow button,#where button{padding-left:var(--s1);padding-right:var(--s1)}
+#miniTop button{color:var(--sub);font-size:var(--f1)}
 #miniAt{text-align:center}
+#miniPlay{flex:1;min-width:0}
+/* 前の話・次の話は、再生から離す(押し間違えないように) */
+#miniPrevChapter{margin-right:var(--s2)}
+#miniNextChapter{margin-left:var(--s2)}
+/* 『現在地へ』は、手で動かして追いかけを休んでいる間だけ見せる(場所は取っておく) */
+body:not(.nv-away) .here{visibility:hidden}
+#miniTop .here{color:var(--ac)}
 @media (max-height:620px){.bottom{gap:0;padding-top:0;padding-bottom:0}.top{padding-top:var(--s1);padding-bottom:var(--s1)}button.main{min-height:var(--tap)}.dial>span{line-height:1}}
 /* 横向き: 下のボタンを2列にして、文の場所を残す */
 @media (orientation:landscape) and (max-height:480px){
   body[data-screen="listen"] #full{display:grid;grid-template-columns:1fr 1fr;column-gap:var(--s3);align-items:center}
   #title{display:inline}#title:empty,#author:empty{display:none}
+  body[data-screen="listen"] #mini{flex-direction:row;align-items:center;column-gap:var(--s3)}
+  #miniTop,#miniRow{flex:1;min-width:0}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -110,7 +122,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
   <label id="chimeRow">次の話の音 </label>
   <div id="chimeVol" class="row"></div>
   <div id="more" class="row"></div>
-  <label>1ページの文の数 <select id="size"></select></label>
+  <label>1ページの区切り <select id="size"></select></label>
   <label id="apiRow" data-on="listen">なろうの公式API(題名と話数) </label>
   <details id="about" data-on="listen"><summary>作品の情報</summary><pre id="info" class="small"></pre></details>
   <div class="row small"><span class="grow"></span><span id="ver"></span></div>
@@ -138,7 +150,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
   <div id="go"></div>
 </footer>
 <footer id="mini" class="box bottom" data-on="listen" aria-label="再生(たたんだ状態)">
-  <div id="miniRow" class="row"><div id="miniAt" class="grow stack"><span id="miniPos" class="small"></span></div></div>
+  <div id="miniTop" class="row"><div id="miniAt" class="grow stack"><span id="miniPos" class="small"></span></div></div>
+  <div id="miniRow" class="row"></div>
 </footer>
 <footer id="full" class="box bottom" data-on="listen">
   <div id="where" class="row"><select id="toc" class="grow" aria-label="目次" hidden></select><span id="siteInfo" class="grow small cut"></span></div>
@@ -151,7 +164,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
 <script>
 (function(){
   "use strict";
-  var VER = "202612260954";
+  var VER = "202612261143";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
 
@@ -194,7 +207,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
 
   /* ===== part:Prefs(読み方の設定) ===== */
   var Prefs = {
-    size: +Store.get("nv_size", "3") || 3,
+    /* 1ページの区切り。0=段落ごと、1〜6=その数の文ごと */
+    size: +Store.get("nv_size", "0") || 0,
     rate: +Store.get("nv_rate", "1") || 1,
     pitch: +Store.get("nv_pitch", "1") || 1,
     hide: Store.get("nv_hide", "0") === "1",
@@ -288,13 +302,19 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Fold.apply(on);
     },
     build: function(){
-      var row = $("miniRow"), at = $("miniAt");
+      var top = $("miniTop"), at = $("miniAt"), row = $("miniRow");
       at.appendChild(Fold.bar = Bar.make(0));
-      Btn({ into:row, before:at, id:"miniHome", text:"本棚", tap:Screens.shelf });
-      Btn({ into:row, before:at, id:"miniBack", text:"戻る", disabled:true, tap:function(){ if(Nv) Nv.siteBack(); } });
-      Btn({ into:row, before:at, id:"miniPlay", cls:"accent", text:"再生", tap:Controls.play });
-      Btn({ into:row, id:"unfold", text:"開く", label:"再生ウィンドウを開く", expanded:false, tap:function(){ Fold.pick(false); } });
-      Btn({ into:$("where"), id:"fold", cls:"push", text:"たたむ", label:"再生ウィンドウをたたむ", expanded:true, tap:function(){ Fold.pick(true); } });
+      Btn({ into:top, before:at, id:"miniHome", text:"本棚", tap:Screens.shelf });
+      Btn({ into:top, before:at, id:"miniBack", text:"戻る", disabled:true, tap:function(){ if(Nv) Nv.siteBack(); } });
+      Btn({ into:top, id:"miniHere", cls:"here", text:"現在地へ", label:"いま読んでいる所へ戻る", tap:Follow.back });
+      Btn({ into:top, id:"unfold", text:"開く", label:"再生ウィンドウを開く", expanded:false, tap:function(){ Fold.pick(false); } });
+      Btn({ into:row, id:"miniPrevChapter", text:"前話", label:"前の話", disabled:true, tap:function(){ Controls.chapter(-1); } });
+      Btn({ into:row, id:"miniPrev", text:"前頁", label:"前のページ", tap:function(){ Controls.turn("prevPage"); } });
+      Btn({ into:row, id:"miniPlay", cls:"accent", text:"再生", tap:Controls.play });
+      Btn({ into:row, id:"miniNext", text:"次頁", label:"次のページ", tap:function(){ Controls.turn("nextPage"); } });
+      Btn({ into:row, id:"miniNextChapter", text:"次話", label:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
+      Btn({ into:$("where"), id:"here", cls:"here push", text:"現在地へ", label:"いま読んでいる所へ戻る", tap:Follow.back });
+      Btn({ into:$("where"), id:"fold", text:"たたむ", label:"再生ウィンドウをたたむ", expanded:true, tap:function(){ Fold.pick(true); } });
       Fold.restore();
     }
   };
@@ -434,14 +454,17 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
     reset: function(key){ Session.st = { key:key, chapter:0, sentence:0, count:0, playing:false, reason:"" }; },
     apply: function(s){
       if(!s || !(Session.isWeb(s.key) || (Work.current && s.key === Work.current.key))) return;
-      var changed = s.reason !== Session.st.reason || s.playing !== Session.st.playing;
+      var changed = s.reason !== Session.st.reason || s.playing !== Session.st.playing, was = Session.st.playing;
       Session.st = s;
       if(!s.playing) Site.shown = "";
+      /* 止まっていたのが鳴り出したら、読んでいる所へ戻る */
+      var started = s.playing && !was;
       if(changed){
         Notice.show(s.playing ? "" : (Notice.REASON[s.reason] || ""));
         if(!s.playing && s.reason === "no_output"){ Sheet.show("settings"); Outputs.refresh(); }
         if(Screens.now === "shelf") Shelf.refresh();
       }
+      if(started) Follow.back();
       Listen.render();
     },
     call: function(name, arg){
@@ -459,7 +482,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       return {
         key:url, title:w.title, author:[w.author, w.translator].filter(Boolean).join(" / "), info:w.info,
         chapters:w.chapters.map(function(c){
-          return { title:c.title, show:c.sentences.map(function(x){ return x.s; }), say:c.sentences.map(function(x){ return x.r === x.s ? "" : x.r; }) };
+          return { title:c.title, show:c.sentences.map(function(x){ return x.s; }), say:c.sentences.map(function(x){ return x.r === x.s ? "" : x.r; }),
+            heads:c.sentences.reduce(function(a, x, i){ if(x.h) a.push(i); return a; }, []) };
         })
       };
     },
@@ -498,9 +522,37 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
     }
   };
 
+  /* ===== part:Follow(読んでいる所の自動の追いかけ。手で動かしたら休み、時間か『現在地へ』で戻る) ===== */
+  var Follow = {
+    HOLD: 6000, off: false, timer: 0,
+    /* 戻る先(読んでいる文)が画面の上にあるか */
+    can: function(){
+      var st = Session.st;
+      if(Screens.now !== "listen") return false;
+      return Site.on ? !!st.count && st.key === "web:" + Site.pageUrl : Lines.now >= 0;
+    },
+    set: function(off){ Follow.off = off; document.body.classList.toggle("nv-away", off); },
+    /* 手で動かした */
+    away: function(){
+      if(!Follow.can()) return;
+      Follow.set(true);
+      clearTimeout(Follow.timer);
+      Follow.timer = setTimeout(Follow.wake, Follow.HOLD);
+    },
+    /* 手を止めてしばらくしたら、読み上げ中は文が変わらなくても戻る。止めている間は、そのまま */
+    wake: function(){ if(Session.st.playing) Follow.back(); },
+    reset: function(){ clearTimeout(Follow.timer); Follow.set(false); },
+    back: function(){
+      Follow.reset();
+      Lines.follow(false);
+      Site.shown = "";
+      Site.follow(Session.st, true);
+    }
+  };
+
   /* ===== part:Lines(前後の文。いま読んでいる文を大きく出し、真ん中に保つ。押した文へ移る) ===== */
   var Lines = {
-    key: "", chapter: -1, wanted: -1, now: -1, quietUntil: 0,
+    key: "", chapter: -1, wanted: -1, now: -1,
     clear: function(){ $("lines").textContent = ""; Lines.key = ""; Lines.chapter = Lines.now = Lines.wanted = -1; },
     put: function(t){
       Lines.clear();
@@ -508,10 +560,12 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       if(!t || Prefs.hide) return;
       Lines.key = t.key; Lines.chapter = t.chapter;
       var all = document.createDocumentFragment();
-      t.show.forEach(function(s, i){ var p = Ui.el("p", s); p.dataset.i = i; all.appendChild(p); });
+      var heads = {};
+      (t.heads || []).forEach(function(i){ if(i > 0) heads[i] = true; });
+      t.show.forEach(function(s, i){ var p = Ui.el("p", s, heads[i] ? "head" : ""); p.dataset.i = i; all.appendChild(p); });
       $("lines").appendChild(all);
       $("page").scrollTop = 0;
-      Lines.quietUntil = 0;
+      Follow.reset();
     },
     render: function(){
       var st = Session.st, work = Work.current;
@@ -519,10 +573,10 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       if(Lines.key !== work.key || Lines.chapter !== st.chapter){ Lines.ask(work.key, st.chapter); return; }
       if(st.sentence === Lines.now) return;
       var ps = $("lines").children, jump = Lines.now < 0;
-      if(ps[Lines.now]) ps[Lines.now].className = "";
+      if(ps[Lines.now]) ps[Lines.now].classList.remove("now");
       Lines.now = st.sentence;
       if(!ps[Lines.now]) return;
-      ps[Lines.now].className = "now";
+      ps[Lines.now].classList.add("now");
       Lines.follow(jump);
     },
     ask: function(key, chapter){
@@ -534,20 +588,22 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
         Lines.render();
       }, function(){ Lines.wanted = -1; });
     },
-    /* 手で動かした後の数秒は、勝手に動かさない */
     follow: function(jump){
       var p = $("lines").children[Lines.now], page = $("page");
-      if(!p || Date.now() < Lines.quietUntil) return;
+      if(!p || Follow.off) return;
       page.scrollTo({ top:p.offsetTop - page.offsetTop - Math.max(0, (page.clientHeight - p.offsetHeight) / 2), behavior:jump || Ui.calm() ? "auto" : "smooth" });
     },
     wire: function(){
-      var hold = function(){ Lines.quietUntil = Date.now() + 6000; };
-      $("page").addEventListener("touchmove", hold, { passive:true });
-      $("page").addEventListener("wheel", hold, { passive:true });
+      $("page").addEventListener("touchmove", Follow.away, { passive:true });
+      $("page").addEventListener("wheel", Follow.away, { passive:true });
+      /* 押した文から読み上げる(止めていても鳴り出す) */
       $("lines").onclick = function(e){
         var p = e.target.closest("p"); if(!p) return;
-        Lines.quietUntil = 0;
-        Session.call("jump", { chapter:Lines.chapter, sentence:+p.dataset.i });
+        Follow.reset();
+        Session.call("jump", { chapter:Lines.chapter, sentence:+p.dataset.i }).then(function(){
+          Lines.follow(false);
+          if(!Session.st.playing) Session.call("play");
+        });
       };
     }
   };
@@ -562,8 +618,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Nap.show(st);
       var on = st.count && (web || !Site.on);
       Seek.show(on ? st.sentence : 0, on ? st.count : 0, size);
-      $("prevChapter").disabled = web ? !Site.on : !(Site.on || (st.count && (st.chapter > 0 || st.sentence > 0)));
-      $("nextChapter").disabled = web ? !Site.on : !(Site.on || st.chapter < st.chapters - 1);
+      $("prevChapter").disabled = $("miniPrevChapter").disabled = web ? !Site.on : !(Site.on || (st.count && (st.chapter > 0 || st.sentence > 0)));
+      $("nextChapter").disabled = $("miniNextChapter").disabled = web ? !Site.on : !(Site.on || st.chapter < st.chapters - 1);
       if(!web && $("toc").selectedIndex !== st.chapter) $("toc").selectedIndex = st.chapter;
       Listen.names(st, web);
       Lines.render();
@@ -593,14 +649,24 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       s.max = Math.max(0, count - 1); s.value = at;
       Seek.label(at, count, size);
     },
+    /* [何ページ目, 全部で何ページ]。size=0 は段落ごと(heads=段落の最初の文の番号) */
+    page: function(at, count, size, heads){
+      if(!size && heads && heads.length){
+        var n = 0;
+        while(n + 1 < heads.length && heads[n + 1] <= at) n++;
+        return [n + 1, heads.length];
+      }
+      size = size || 3;
+      return [Math.floor(at / size) + 1, Math.ceil(count / size)];
+    },
     label: function(at, count, size){
-      var t = count ? (Math.floor(at / size) + 1) + " / " + Math.ceil(count / size) : "";
+      var t = count ? Seek.page(at, count, size, Session.st.heads).join(" / ") : "";
       Ui.write("pos", t); Ui.write("miniPos", t);
     },
     build: function(){
       var s = $("seek");
       s.oninput = function(){ Seek.held = true; Seek.label(+s.value, Session.st.count, Prefs.size); };
-      s.onchange = function(){ Seek.held = false; Lines.quietUntil = 0; Session.call("jump", { chapter:Session.st.chapter, sentence:+s.value }); };
+      s.onchange = function(){ Seek.held = false; Follow.back(); Session.call("jump", { chapter:Session.st.chapter, sentence:+s.value }); };
       s.onblur = s.ontouchcancel = function(){ Seek.held = false; };
     }
   };
@@ -702,7 +768,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       paint(Prefs[name]);
     },
     build: function(){
-      for(var n = 1; n <= 6; n++) $("size").appendChild(Ui.option(n, String(n)));
+      $("size").appendChild(Ui.option(0, "段落"));
+      for(var n = 1; n <= 6; n++) $("size").appendChild(Ui.option(n, n + "文"));
       $("size").value = Prefs.size; Ui.write("ver", "版 " + VER);
       $("size").onchange = function(){ Prefs.size = +this.value; Store.set("nv_size", Prefs.size); Session.call("options", Prefs.opts()); Listen.render(); };
       Settings.onOff("talkRow", "talk", "talk", "nv_talk");
@@ -837,7 +904,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Prefs.hide = on; Store.set("nv_hide", on ? "1" : "0");
       document.body.classList.toggle("nv-hide", on);
       document.querySelectorAll(".hide").forEach(function(b){ Ui.flag(b, "aria-pressed", on); });
-      if(on){ $("pick").textContent = ""; Titles.set(false); } else Titles.paint();
+      if(on){ $("pick").textContent = ""; Titles.set(false); Follow.reset(); } else Titles.paint();
       Shelf.render(); Listen.render();
     },
     toggle: function(){ Hide.set(!Prefs.hide); Session.call("options", Prefs.opts()); }
@@ -873,12 +940,19 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
     pageUrl: "",
     shown: "",
     /* 読んでいる文がページの真ん中に来るように(読んでいる話のページを開いているときだけ) */
-    follow: function(st){
-      if(!Nv || !Site.on || !st.count || st.key !== "web:" + Site.pageUrl) return;
+    /* now=手で動かした直後でも動かす(『現在地へ』) */
+    follow: function(st, now){
+      if(!Nv || !Site.on || Follow.off || !st.count || st.key !== "web:" + Site.pageUrl) return;
       var at = st.key + " " + st.sentence;
       if(at === Site.shown) return;
       Site.shown = at;
-      Nv.siteFocus({ url:Site.pageUrl, sentence:st.sentence });
+      Nv.siteFocus({ url:Site.pageUrl, sentence:st.sentence, now:!!now });
+    },
+    /* 表示しているページの本文を押した。その文から読み上げる */
+    tap: function(p){
+      if(!Site.on || !p || p.url !== Site.pageUrl) return;
+      Follow.reset();
+      Site.play({ sentence:p.sentence });
     },
     place: function(){
       if(!Nv || !Site.on) return;
@@ -887,6 +961,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
     },
     set: function(on){
       Site.on = on; Site.pageUrl = ""; Site.shown = "";
+      Follow.reset();
       document.body.classList.toggle("nv-site", on);
       Narou.clear();
       if(on){ $("back").disabled = $("miniBack").disabled = true; Fold.apply(true); } else Fold.restore();
@@ -913,9 +988,9 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
         Screens.shelf();
       });
     },
-    play: function(){
+    play: function(more){
       Notice.show("");
-      Nv.sitePlay(Prefs.opts()).then(function(s){ Session.st.reason = ""; Session.apply(s); }, Site.fail);
+      Nv.sitePlay(Prefs.opts(more)).then(function(s){ Session.st.reason = ""; Session.apply(s); }, Site.fail);
     },
     fail: function(){ Notice.show("このページの本文を取れません"); },
     /* 表示しているページが変わった知らせ */
@@ -923,6 +998,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       if(!Site.on || !p) return;
       $("back").disabled = $("miniBack").disabled = !p.canBack;
       if(p.url === Site.pageUrl) return;
+      Follow.reset();
       Site.pageUrl = p.url; Notice.show(""); Narou.clear();
       Narou.lookUp(p.url);
       Listen.render();
@@ -939,7 +1015,7 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Titles.set(false);
       if(Nv) Nv.catchBack({ on:name === "listen" });
     },
-    listen: function(){ Screens.set("listen"); Adder.open(false); if(Lines.now >= 0){ Lines.quietUntil = 0; Lines.follow(true); } },
+    listen: function(){ Screens.set("listen"); Adder.open(false); if(Lines.now >= 0){ Follow.reset(); Lines.follow(true); } },
     /* 青空文庫は、本棚に戻っても読み上げを続ける。サイトは閉じるので止まる */
     shelf: function(){
       if(Site.on){ Site.close(); return; }
@@ -950,8 +1026,10 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
   /* ===== part:Controls(ボタンを置く) ===== */
   var Controls = {
     play: function(){ if(Session.st.playing) Session.call("pause"); else if(Site.on) Site.play(); else Session.call("play"); },
+    /* 『次の話』『前の話』。移った先を追いかける */
+    chapter: function(dir){ Follow.back(); Session.call("chapter", { dir:dir }); },
     /* 『次のページ』『前のページ』: サイトを開いている間は、サイトの話を読んでいるときだけ */
-    turn: function(name){ if(!Site.on || Session.isWeb(Session.st.key)) Session.call(name); },
+    turn: function(name){ if(!Site.on || Session.isWeb(Session.st.key)){ Follow.back(); Session.call(name); } },
     build: function(){
       Shelf.build();
       Titles.build();
@@ -971,8 +1049,8 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Btn({ into:$("turns"), id:"prev", text:"前のページ", tap:function(){ Controls.turn("prevPage"); } });
       Btn({ into:$("turns"), id:"play", cls:"main", text:"再生", tap:Controls.play });
       Btn({ into:$("turns"), id:"next", text:"次のページ", tap:function(){ Controls.turn("nextPage"); } });
-      Btn({ into:$("chapterRow"), before:$("sleep"), id:"prevChapter", text:"前の話", disabled:true, tap:function(){ Session.call("chapter", { dir:-1 }); } });
-      Btn({ into:$("chapterRow"), id:"nextChapter", text:"次の話", disabled:true, tap:function(){ Session.call("chapter", { dir:1 }); } });
+      Btn({ into:$("chapterRow"), before:$("sleep"), id:"prevChapter", text:"前の話", disabled:true, tap:function(){ Controls.chapter(-1); } });
+      Btn({ into:$("chapterRow"), id:"nextChapter", text:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
       Btn({ into:$("apiRow"), id:"api", text:"使わない", pressed:false, tap:function(){ Narou.set(!Narou.on); } });
       $("toc").onchange = function(){ Session.call("jump", { chapter:this.selectedIndex, sentence:0 }); };
       $("url").value = Store.get("nv_url", DEFAULT_URL);
@@ -1003,9 +1081,13 @@ body:not(.nv-fold) #mini,body:not(.nv-site) #miniBack{display:none}
       Nv.addListener("site", Site.page);
       Nv.addListener("siteLeave", Site.close);
       Nv.addListener("siteFail", Site.fail);
+      Nv.addListener("siteDrag", Follow.away);
+      Nv.addListener("siteTap", Site.tap);
       Nv.addListener("back", Screens.shelf);
       document.addEventListener("visibilitychange", function(){
         if(document.hidden){ Titles.set(false); return; }
+        /* 離れている間に画面の位置がずれていることがあるので、合わせ直す */
+        if(!Follow.off){ Site.shown = ""; Lines.follow(true); }
         Session.call("status");
         if(Sheet.isOpen("settings")) Outputs.refresh();
         if(Screens.now === "shelf") Shelf.refresh();

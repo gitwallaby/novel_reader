@@ -10,7 +10,7 @@
     var text = function (sel) {
       return Array.prototype.map.call(doc.querySelectorAll(sel), function (e) { return e.textContent.trim(); }).filter(Boolean).join(" ");
     };
-    var chapters = [], cur = null, heads = [], buf = [];
+    var chapters = [], cur = null, heads = [], buf = [], fresh = true;
 
     function chapter() {
       if (!cur) { cur = { title: "", sentences: [], body: false }; chapters.push(cur); }
@@ -26,12 +26,14 @@
         if (last) last.s += s;
         return;
       }
-      c.sentences.push({ s: s, r: r });
+      c.sentences.push(fresh ? { s: s, r: r, h: true } : { s: s, r: r });
+      fresh = false;
       c.body = true;
     }
     /* buf(1文字ずつ。ルビはひとかたまり)を文に切る */
     function flush() {
       var s = "", r = "", ended = false;
+      fresh = true;
       for (var i = 0; i < buf.length; i++) {
         var p = buf[i];
         if (ended && !STOP.test(p.s) && !CLOSE.test(p.s)) {
@@ -84,7 +86,7 @@
       /* 大見出しのすぐ後の中見出しは、同じ話にまとめる */
       if (!cur || cur.body) { cur = { title: title, sentences: [], body: false }; chapters.push(cur); }
       else cur.title = title;
-      if (SPEAK.test(r)) cur.sentences.push({ s: s, r: r });
+      if (SPEAK.test(r)) cur.sentences.push({ s: s, r: r, h: true });
     }
     function walk(node) {
       for (var n = node.firstChild; n; n = n.nextSibling) {

@@ -17,8 +17,8 @@ import org.json.JSONObject;
  * 小説サイトの作品は置かない。
  */
 final class Library {
-    /** 分け方(aozora.js)を変えて文の数が変わるときは上げる。古い控えは使わず、分け直す */
-    private static final int FORMAT = 1;
+    /** 分け方(aozora.js)や、控えに入れる物を変えたら上げる。古い控えは使わず、端末の中のページから分け直す。2=段落の始まりを足した */
+    private static final int FORMAT = 2;
 
     private final File dir;
 
@@ -26,7 +26,7 @@ final class Library {
         this.dir = dir;
     }
 
-    /** o: key, title, author, info, chapters[{title, show[], say[]}]。say は、show と同じ文なら空 */
+    /** o: key, title, author, info, chapters[{title, show[], say[], heads[]}]。say は、show と同じ文なら空 */
     static Book book(JSONObject o) throws JSONException {
         JSONArray chapters = o.getJSONArray("chapters");
         List<Book.Chapter> list = new ArrayList<Book.Chapter>();
@@ -41,12 +41,24 @@ final class Library {
                 String read = say.getString(k);
                 r[k] = read.length() == 0 ? s[k] : read;
             }
-            list.add(new Book.Chapter(c.optString("title", ""), r, s));
+            Book.Chapter chapter = new Book.Chapter(c.optString("title", ""), r, s);
+            chapter.heads = heads(c);
+            list.add(chapter);
         }
         Book b = new Book(o.getString("key"), o.optString("title", ""), list);
         b.author = o.optString("author", "");
         b.info = o.optString("info", "");
         return b;
+    }
+
+    /** 段落の最初の文の番号。入っていなければ null */
+    static int[] heads(JSONObject o) throws JSONException {
+        Object a = o.opt("heads");
+        if (!(a instanceof JSONArray)) return null;
+        JSONArray h = (JSONArray) a;
+        int[] r = new int[h.length()];
+        for (int i = 0; i < r.length; i++) r[i] = Integer.parseInt(h.getString(i));
+        return r;
     }
 
     void save(JSONObject o) {

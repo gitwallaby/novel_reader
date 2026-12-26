@@ -4,8 +4,8 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
-import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
@@ -31,6 +31,12 @@ final class SiteView {
 
         /** 戻るボタンで、これ以上戻れない */
         void onLeave();
+
+        /** 手でなぞって動かした */
+        void onDrag();
+
+        /** 本文の文を1回押した */
+        void onTap(String url, int sentence);
     }
 
     /** 取り出しの結果。取れないときは null */
@@ -45,6 +51,7 @@ final class SiteView {
     private final SiteScript script;
     private final SiteTurner turner;
     private final SiteOpener opener;
+    private final SiteTouch touch;
     private final OnBackPressedCallback back;
 
     private FrameLayout frame;
@@ -63,6 +70,22 @@ final class SiteView {
         script = new SiteScript(activity);
         turner = new SiteTurner(this, player);
         opener = new SiteOpener(this);
+        touch = new SiteTouch(ViewConfiguration.get(activity).getScaledTouchSlop(), new SiteTouch.Use() {
+            @Override
+            public void touched() {
+                touched = SystemClock.elapsedRealtime();
+            }
+
+            @Override
+            public void dragged() {
+                SiteView.this.listener.onDrag();
+            }
+
+            @Override
+            public void tapped(float fx, float fy) {
+                pick(fx, fy);
+            }
+        });
         back = new OnBackPressedCallback(false) {
             @Override
             public void handleOnBackPressed() {
@@ -99,11 +122,11 @@ final class SiteView {
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setGeolocationEnabled(false);
-        web.setOnTouchListener(new View.OnTouchListener() {
+        web.setOnTouchListener(touch);
+        web.setOnScrollChangeListener(new View.OnScrollChangeListener() {
             @Override
-            public boolean onTouch(View v, MotionEvent e) {
-                touched = SystemClock.elapsedRealtime();
-                return false;
+            public void onScrollChange(View v, int x, int y, int oldX, int oldY) {
+                touch.scrolled();
             }
         });
         web.setWebViewClient(new WebViewClient() {
@@ -273,6 +296,31 @@ final class SiteView {
         if (!visible()) return;
         if (forward) turner.step(Book.WEB + url());
         else turner.stepBack(Book.WEB + url());
+    }
+
+    /** 押した所が本文の字なら、その文を知らせる */
+    private void pick(float fx, float fy) {
+        if (!visible() || cover.getVisibility() == View.VISIBLE) return;
+        final String page = url();
+        script.at(web, fx, fy, new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                int sentence;
+                try {
+                    sentence = Integer.parseInt(value);
+                } catch (NumberFormatException e) {
+                    return;
+                }
+                if (sentence < 0 || !showing(page)) return;
+                release();
+                listener.onTap(page, sentence);
+            }
+        });
+    }
+
+    /** 『手で動かした直後は動かさない』を解く(自分で頼んだとき) */
+    void release() {
+        touched = -HOLD;
     }
 
     /** 読んでいる文を画面の真ん中へ。読んでいる話のページを開いているときだけ */

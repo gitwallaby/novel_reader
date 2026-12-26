@@ -1,10 +1,11 @@
 package com.gitwallaby.novelreader;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * 作品の中の現在地を進める計算だけ(Android に依存しない)。
- * 話(chapter)ごとの文の並び。ページ=数文のまとまり。話の終わりの次は、次の話の最初。
+ * 話(chapter)ごとの文の並び。ページ=段落(改行まで)か、数文のまとまり。話の終わりの次は、次の話の最初。
  */
 final class Book {
     /** 小説サイトのページから作った作品の目印(後ろはページのアドレス) */
@@ -16,6 +17,8 @@ final class Book {
         final String[] say;
         /** 画面に出す字。小説サイトの話には無い(サイトのページをそのまま見せる) */
         final String[] show;
+        /** 段落の最初の文の番号(小さい順)。分からなければ null */
+        int[] heads;
         private Talk talk;
 
         Chapter(String title, String[] say) {
@@ -42,7 +45,9 @@ final class Book {
     private final Chapter[] chapters;
     int chapter = 0;
     int sentence = 0;
+    /** 1ページの区切り。0=段落ごと、1以上=その数の文ごと */
     int pageSize = 3;
+    private static final int FALLBACK = 3;
 
     Book(String key, String title, List<Chapter> list) {
         this.key = key;
@@ -61,6 +66,11 @@ final class Book {
     /** いまの話の文の数 */
     int sentenceCount() {
         return chapters.length == 0 ? 0 : chapters[chapter].say.length;
+    }
+
+    /** いまの話の、段落の最初の文の番号。分からなければ null */
+    int[] heads() {
+        return chapters.length == 0 ? null : chapters[chapter].heads;
     }
 
     String chapterTitle() {
@@ -153,14 +163,36 @@ final class Book {
         return true;
     }
 
+    private boolean byParagraph() {
+        return pageSize <= 0 && heads() != null && heads().length > 0;
+    }
+
+    private int step() {
+        return pageSize > 0 ? pageSize : FALLBACK;
+    }
+
+    /** その文があるページの、最初の文 */
     private int pageStart(int s) {
-        return s - s % Math.max(1, pageSize);
+        if (!byParagraph()) return s - s % step();
+        int i = Arrays.binarySearch(heads(), s);
+        if (i >= 0) return s;
+        int before = -i - 2;
+        return before < 0 ? 0 : heads()[before];
+    }
+
+    /** その文より後で、次のページが始まる文。無ければ話の文の数 */
+    private int nextStart(int s) {
+        if (!byParagraph()) return pageStart(s) + step();
+        for (int h : heads()) {
+            if (h > s) return h;
+        }
+        return chapters[chapter].say.length;
     }
 
     /** 次のページ。話の最後のページなら次の話の最初のページ */
     boolean nextPage() {
         if (chapters.length == 0) return false;
-        int n = pageStart(sentence) + Math.max(1, pageSize);
+        int n = nextStart(sentence);
         if (n < chapters[chapter].say.length) {
             sentence = n;
             return true;
@@ -180,7 +212,7 @@ final class Book {
         if (chapters.length == 0) return false;
         int start = pageStart(sentence);
         if (start > 0) {
-            sentence = start - Math.max(1, pageSize);
+            sentence = pageStart(start - 1);
             return true;
         }
         for (int c = chapter - 1; c >= 0; c--) {

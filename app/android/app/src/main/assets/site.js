@@ -63,11 +63,11 @@
     return SPEAK.test(read) ? read : base.trim();
   }
 
-  /* out の1つは { t: 行の字, a: 行の始まりの要素, b: 終わりの要素 }(a・b は画面の位置を測るため) */
+  /* out の1つは { t: 行の字, at: [{ n: 要素, from: 行の中で始まる位置, len }] }(at は画面の位置を測るため) */
   function lines(el, out) {
-    var buf = "", head = null, tail = null;
-    function end() { if (buf) out.push({ t: buf, a: head, b: tail }); buf = ""; head = tail = null; }
-    function add(text, n) { if (!text) return; buf += text; if (!head) head = n; tail = n; }
+    var buf = "", at = [];
+    function end() { if (buf) out.push({ t: buf, at: at }); buf = ""; at = []; }
+    function add(text, n) { if (!text) return; at.push({ n: n, from: buf.length, len: text.length }); buf += text; }
     (function walk(node) {
       for (var n = node.firstChild; n; n = n.nextSibling) {
         if (n.nodeType === 3) { add(n.nodeValue.replace(/[\r\n]+/g, ""), n); continue; }
@@ -109,14 +109,18 @@
     if (!s) return none;
     var body = first(doc, s.body);
     if (!body.length) return none;
-    var raw = [], say = [];
+    var raw = [], say = [], heads = [];
     body.forEach(function (e) { lines(e, raw); });
-    raw.forEach(function (l) { sentences(l.t, say); });
+    /* heads は段落(改行まで)の最初の文の番号 */
+    raw.forEach(function (l) { var from = say.length; sentences(l.t, say); if (say.length > from) heads.push(from); });
     if (!say.length) return none;
     var title = textOf(doc, s.title);
     var work = textOf(doc, s.work) || String(doc.title || "").split(" - ")[s.host.test("kakuyomu.jp") ? 1 : 0] || "";
-    if (title) say.unshift(title);
-    return { ok: true, url: none.url, work: work.trim() || title, title: title, say: say };
+    if (title) {
+      say.unshift(title);
+      heads = [0].concat(heads.map(function (h) { return h + 1; }));
+    }
+    return { ok: true, url: none.url, work: work.trim() || title, title: title, say: say, heads: heads };
   }
 
   function link(doc, href, key, words) {
@@ -142,47 +146,101 @@
   function next(doc, href) { return press(link(doc, href, "next", NEXT_TEXT)); }
   function prev(doc, href) { return press(link(doc, href, "prev", PREV_TEXT)); }
 
-  /* read() の index 番目の文が、ページのどこにあるか。{ a, b, at: その行の中の位置(0〜1) } */
-  function locate(doc, href, index) {
-    var s = site(href);
-    if (!s || index < 0) return null;
-    var body = first(doc, s.body);
+  /* 文字の節の中で、改行を抜いた k 文字目が、元の何文字目か */
+  function raw(node, k) {
+    var v = node.nodeValue, i = 0;
+    for (; i < v.length; i++) if (v[i] !== "\r" && v[i] !== "\n" && k-- === 0) break;
+    return i;
+  }
+
+  /* 行の中の from 文字目から to 文字目の手前までを囲む範囲(ルビはひとかたまり) */
+  function span(doc, line, from, to) {
+    var r = doc.createRange(), a, b;
+    line.at.forEach(function (p) {
+      if (p.from <= from && from < p.from + p.len) a = p;
+      if (p.from < to && to <= p.from + p.len) b = p;
+    });
+    if (!a || !b) return null;
+    if (a.n.nodeType === 3) r.setStart(a.n, raw(a.n, from - a.from)); else r.setStartBefore(a.n);
+    if (b.n.nodeType === 3) r.setEnd(b.n, raw(b.n, to - b.from - 1) + 1); else r.setEndAfter(b.n);
+    return r;
+  }
+
+  /* 本文を read() と同じ順にたどり、文ごとに fn(番号, 範囲を作る関数, 行の始まりと終わり) を呼ぶ。fn が何か返したら、そこで終わる */
+  function walkSentences(doc, s, fn) {
+    var body = first(doc, s.body), index = 0, found;
     if (!body.length) return null;
     var head = first(doc, s.title)[0];
     if (textOf(doc, s.title)) {
-      if (index === 0) return { a: head, b: head, at: .5 };
-      index--;
+      found = fn(index++, function () { var r = doc.createRange(); r.selectNodeContents(head); return r; });
+      if (found !== undefined) return found;
     }
-    var raw = [];
-    body.forEach(function (e) { lines(e, raw); });
-    for (var i = 0; i < raw.length; i++) {
-      var part = [];
-      sentences(raw[i].t, part);
-      if (index < part.length) {
-        var all = 0, before = 0;
-        part.forEach(function (x, k) { all += x.length; if (k < index) before += x.length; });
-        return { a: raw[i].a, b: raw[i].b, at: all ? (before + part[index].length / 2) / all : .5 };
+    var all = [];
+    body.forEach(function (e) { lines(e, all); });
+    for (var i = 0; i < all.length; i++) {
+      var line = all[i], part = [], cursor = 0;
+      sentences(line.t, part);
+      for (var k = 0; k < part.length; k++) {
+        var from = line.t.indexOf(part[k], cursor), to = from + part[k].length;
+        cursor = to;
+        found = fn(index++, span.bind(null, doc, line, from, to));
+        if (found !== undefined) return found;
       }
-      index -= part.length;
+    }
+    return null;
+  }
+
+  /* read() の index 番目の文の、ページの上の範囲 */
+  function locate(doc, href, index) {
+    var s = site(href);
+    if (!s || index < 0) return null;
+    return walkSentences(doc, s, function (i, range) { if (i === index) return range(); });
+  }
+
+  /* 縦に動かす必要があるのが、ページ全体か、中の欄か */
+  function scroller(win, doc, range) {
+    var e = range.startContainer;
+    if (e.nodeType !== 1) e = e.parentNode;
+    for (; e && e !== doc.body && e !== doc.documentElement; e = e.parentNode) {
+      var o = win.getComputedStyle(e).overflowY;
+      if ((o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight + 1) return e;
     }
     return null;
   }
 
   /* 読んでいる文が画面の真ん中に来るように動かす(位置を変えるだけで、ページは書き換えない) */
   function show(win, doc, href, index) {
-    var p = locate(doc, href, index);
-    if (!p || !p.a) return false;
-    var r = doc.createRange();
-    r.setStartBefore(p.a);
-    r.setEndAfter(p.b);
+    var r = locate(doc, href, index);
+    if (!r) return false;
     var box = r.getBoundingClientRect();
     if (!box.height) return false;
     var calm = win.matchMedia && win.matchMedia("(prefers-reduced-motion:reduce)").matches;
-    win.scrollBy({ top: box.top + box.height * p.at - win.innerHeight / 2, behavior: calm ? "auto" : "smooth" });
+    var inner = scroller(win, doc, r), middle = win.innerHeight / 2;
+    if (inner) { var f = inner.getBoundingClientRect(); middle = (f.top + f.bottom) / 2; }
+    (inner || win).scrollBy({ top: (box.top + box.bottom) / 2 - middle, behavior: calm ? "auto" : "smooth" });
     return true;
   }
 
-  var api = { read: read, next: next, prev: prev, show: show };
+  /* 画面の(fx, fy)(左上が0、右下が1)にある文の番号。本文の字の上でなければ -1。
+     リンクやボタンは、サイトの操作なので数えない */
+  function at(win, doc, href, fx, fy) {
+    var s = site(href);
+    if (!s) return -1;
+    var x = fx * win.innerWidth, y = fy * win.innerHeight, el = doc.elementFromPoint(x, y);
+    if (!el || el.closest("a,button,input,select,textarea,label,summary,[role=button]")) return -1;
+    var places = first(doc, s.body).concat(first(doc, s.title).slice(0, 1));
+    if (!places.some(function (e) { return e.contains(el) || el.contains(e); })) return -1;
+    var slack = 8;
+    var found = walkSentences(doc, s, function (i, range) {
+      var r = range();
+      if (r && Array.prototype.some.call(r.getClientRects(), function (b) {
+        return x >= b.left - 2 && x <= b.right + 2 && y >= b.top - slack && y <= b.bottom + slack;
+      })) return i;
+    });
+    return found === null ? -1 : found;
+  }
+
+  var api = { read: read, next: next, prev: prev, show: show, at: at };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NvSite = api;
 })(typeof window !== "undefined" ? window : this);

@@ -20,7 +20,8 @@ import org.json.JSONObject;
  * voices / preview / previewChime / words / setWord / siteFocus
  * lists / learn / forget / mark / unmark / sleep / catchBack
  * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo / shield
- * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる)
+ * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる),
+ *           siteDrag(サイトの画面をなぞった), siteTap(本文の文を押した)
  */
 @CapacitorPlugin(name = "Nv")
 public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listener {
@@ -254,7 +255,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     // ---- 再生 ----
 
     private static int pageSize(PluginCall call) {
-        return Math.max(1, Math.min(10, call.getInt("pageSize", 3)));
+        return Math.max(0, Math.min(10, call.getInt("pageSize", 0)));
     }
 
     private static float rate(PluginCall call) {
@@ -313,7 +314,9 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         ui(new Runnable() {
             @Override
             public void run() {
-                if (site != null) site.focus(call.getString("url", ""), call.getInt("sentence", 0));
+                if (site == null) return;
+                if (on(call, "now")) site.release();
+                site.focus(call.getString("url", ""), call.getInt("sentence", 0));
             }
         });
         call.resolve();
@@ -525,6 +528,19 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     @Override
     public void onLeave() {
         notifyListeners("siteLeave", new JSObject());
+    }
+
+    @Override
+    public void onDrag() {
+        notifyListeners("siteDrag", new JSObject());
+    }
+
+    @Override
+    public void onTap(String url, int sentence) {
+        JSObject o = new JSObject();
+        o.put("url", url);
+        o.put("sentence", sentence);
+        notifyListeners("siteTap", o);
     }
 
     @PluginMethod

@@ -13,7 +13,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-/** 部品: 表示中のページで site.js を動かす(本文を取り出す・『次へ』を押す)。ページには何も残さない */
+/** 部品: 表示中のページで site.js を動かす(本文を取り出す・『次へ』を押す・押した所の文を探す)。ページには何も残さない */
 final class SiteScript {
     private final AppCompatActivity activity;
     private String script;
@@ -66,6 +66,11 @@ final class SiteScript {
         run(web, "module.exports.show(window,document,location.href," + sentence + ")", null);
     }
 
+    /** 画面の(fx, fy)にある文の番号。本文の字の上でなければ "-1" */
+    void at(WebView web, float fx, float fy, ValueCallback<String> cb) {
+        run(web, "module.exports.at(window,document,location.href," + fx + "," + fy + ")", cb);
+    }
+
     private static Book book(String value) {
         try {
             Object s = new JSONTokener(value).nextValue();
@@ -74,8 +79,9 @@ final class SiteScript {
             JSONArray say = o.getJSONArray("say");
             String[] a = new String[say.length()];
             for (int i = 0; i < a.length; i++) a[i] = say.getString(i);
-            List<Book.Chapter> list = new ArrayList<Book.Chapter>(
-                    Collections.singletonList(new Book.Chapter(o.optString("title", ""), a)));
+            Book.Chapter chapter = new Book.Chapter(o.optString("title", ""), a);
+            chapter.heads = Library.heads(o);
+            List<Book.Chapter> list = new ArrayList<Book.Chapter>(Collections.singletonList(chapter));
             return new Book(Book.WEB + o.getString("url"), o.optString("work", ""), list);
         } catch (Exception e) {
             return null;

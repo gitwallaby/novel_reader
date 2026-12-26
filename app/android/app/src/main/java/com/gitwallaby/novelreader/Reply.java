@@ -21,6 +21,12 @@ final class Reply {
             o.put("sentence", b == null ? 0 : b.sentence);
             o.put("count", b == null ? 0 : b.sentenceCount());
             o.put("chapters", b == null ? 0 : b.chapterCount());
+            int[] heads = b == null ? null : b.heads();
+            if (heads != null) {
+                JSArray a = new JSArray();
+                for (int h : heads) a.put(h);
+                o.put("heads", a);
+            }
             o.put("playing", player.playing());
             o.put("reason", player.reason());
             o.put("marked", player.marked());
