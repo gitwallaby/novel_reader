@@ -55,9 +55,9 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     /** 画面から毎回いっしょに届く、読み方の設定 */
     private void prefer(PluginCall call) {
+        player.titles(on(call, "titles"));
         player.options(pageSize(call), rate(call), on(call, "hidden"));
         player.talk(on(call, "talk"));
-        player.titles = on(call, "titles");
         player.voice(call.getString("engine", ""), call.getString("voice", ""), pitch(call));
         player.chime(on(call, "chime"), call.getInt("chimeVolume", 40));
     }

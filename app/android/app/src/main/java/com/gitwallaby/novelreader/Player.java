@@ -69,9 +69,9 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
     private final PowerManager.WakeLock wake;
 
     private Book book;
-    boolean hidden = false;
-    /** 通知に作品名と話の名前を出す(初めは出さない) */
-    boolean titles = false;
+    volatile boolean hidden = false;
+    /** 通知に作品名と話の名前を出す(初めは出さない)。変えるのは titles() だけ */
+    volatile boolean titles = false;
 
     private Player(Context c) {
         ctx = c;
@@ -236,11 +236,16 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         style.chimeVolume = volume;
     }
 
+    /** 通知の作品名を出す・隠す。先に覚えてから知らせるので、通知が古いまま残らない */
+    synchronized void titles(boolean on) {
+        if (on == titles) return;
+        titles = on;
+        changed();
+    }
+
     /** アプリが画面から消えた。通知の作品名も隠す */
     synchronized void hideTitles() {
-        if (!titles) return;
-        titles = false;
-        changed();
+        titles(false);
     }
 
     // ---- 試し聴き ----
