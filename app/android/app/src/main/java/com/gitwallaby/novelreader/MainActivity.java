@@ -14,6 +14,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(NvPlugin.class);
+        // 最近使ったアプリの一覧に中身を映さない(最初の画面が出る前から)
+        Shield.apply(this);
         super.onCreate(savedInstanceState);
         // 音量ボタンは、いつも音楽・読み上げの音量を動かす
         setVolumeControlStream(AudioManager.STREAM_MUSIC);

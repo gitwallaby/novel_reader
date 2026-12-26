@@ -19,7 +19,7 @@ import org.json.JSONObject;
  * fetch / open / resume / work / text / play / pause / nextPage / prevPage / chapter / jump / options / status / outputs / setOutput
  * voices / preview / previewChime / words / setWord / siteFocus
  * lists / learn / forget / mark / unmark / sleep / catchBack
- * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo
+ * siteOpen / siteRect / siteBack / siteClose / sitePlay / narouInfo / shield
  * イベント: state, outputs, back(端末の『戻る』), site(ページが開いた), siteFail(続きを取れない), siteLeave(戻るで閉じる)
  */
 @CapacitorPlugin(name = "Nv")
@@ -87,6 +87,27 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         if (site != null) site.destroy();
         site = null;
         super.handleOnDestroy();
+    }
+
+    /** 画面から消えたら、通知の作品名を隠す(画面の側も自分で隠す) */
+    @Override
+    protected void handleOnStop() {
+        if (player != null) player.hideTitles();
+        super.handleOnStop();
+    }
+
+    /** アプリ一覧で中身を隠す。on を渡すと切り替える。返事はいまの状態 */
+    @PluginMethod
+    public void shield(final PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (call.getData().has("on")) Shield.set(getActivity(), on(call, "on"));
+                JSObject o = new JSObject();
+                o.put("on", Shield.on(getContext()));
+                call.resolve(o);
+            }
+        });
     }
 
     @PluginMethod
