@@ -66,9 +66,9 @@ final class SiteScript {
         run(web, "module.exports." + (forward ? "next" : "prev") + "(document,location.href)", cb);
     }
 
-    /** 読んでいる文が画面の真ん中に来るように動かす(表示の位置を変えるだけ) */
-    void show(WebView web, int sentence) {
-        run(web, "module.exports.show(window,document,location.href," + sentence + ")", null);
+    /** 読んでいる文が画面の真ん中(low なら一番下)に来るように動かす(表示の位置を変えるだけ) */
+    void show(WebView web, int sentence, boolean low) {
+        run(web, "module.exports.show(window,document,location.href," + sentence + "," + low + ")", null);
     }
 
     /** 画面の(fx, fy)にある文の番号。本文の字の上でなければ "-1" */

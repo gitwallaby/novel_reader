@@ -51,6 +51,11 @@ final class Speech {
     private float pitch = 1f;
     /** いま読み上げの部品に伝えてある声と高さ */
     private String voiceNow = "";
+    /** 選んだ声に切り替えられなかった回数。文ごとにやり直すのは、この回数まで */
+    private int missed = 0;
+    private static final int TRIES = 20;
+    /** 声を選ばないときに使われる声の名前 */
+    private String standard = "";
     private float pitchNow = 1f;
     private final Map<String, Job> jobs = new ConcurrentHashMap<String, Job>();
     private final Map<String, Job> byText = new HashMap<String, Job>();
@@ -66,6 +71,7 @@ final class Speech {
     void use(String newEngine, String newVoice, float newPitch) {
         synchronized (lock) {
             boolean other = !newEngine.equals(engine);
+            missed = 0;
             engine = newEngine;
             voice = newVoice;
             pitch = newPitch;
@@ -86,29 +92,33 @@ final class Speech {
         ttsOk = false;
         ttsInit = new CountDownLatch(1);
         voiceNow = "";
+        standard = "";
         pitchNow = 1f;
     }
 
-    /** 選ばれている声と高さを伝える(変わった分だけ) */
+    /** 選ばれている声と高さを伝える(変わった分だけ)。声は、本当に切り替わったときだけ『伝えた』とする */
     private void tune() {
         if (!voice.equals(voiceNow)) {
-            try {
-                if (voice.length() == 0) {
-                    tts.setLanguage(Locale.JAPAN);
-                } else {
-                    for (Voice v : tts.getVoices()) {
-                        if (voice.equals(v.getName())) tts.setVoice(v);
-                    }
-                }
-            } catch (Exception e) {
-                // その声を使えない部品では、標準の声のまま
-            }
-            voiceNow = voice;
+            if (change()) voiceNow = voice;
+            else missed++;
         }
         if (pitch != pitchNow) {
             tts.setPitch(pitch);
             pitchNow = pitch;
         }
+    }
+
+    /** 選ばれている声に切り替える。部品がまだ声の一覧を出せないことがあるので、できなければ false */
+    private boolean change() {
+        try {
+            if (voice.length() == 0) return tts.setLanguage(Locale.JAPAN) >= TextToSpeech.LANG_AVAILABLE;
+            for (Voice v : tts.getVoices()) {
+                if (voice.equals(v.getName())) return tts.setVoice(v) == TextToSpeech.SUCCESS;
+            }
+        } catch (Exception e) {
+            // その声を使えない部品では、いまの声のまま
+        }
+        return false;
     }
 
     private void create() {
@@ -143,7 +153,14 @@ final class Speech {
                                 finish(id, false);
                             }
                         });
-                        if (ttsOk) tune();
+                        if (ttsOk) {
+                            try {
+                                standard = tts.getVoice().getName();
+                            } catch (Exception e) {
+                                standard = "";
+                            }
+                            tune();
+                        }
                     }
                     latch.countDown();
                 }
@@ -204,6 +221,13 @@ final class Speech {
         return out;
     }
 
+    /** 声を選ばないときに使われる声の名前。分からなければ空 */
+    String standard() {
+        synchronized (lock) {
+            return standard;
+        }
+    }
+
     private void finish(String id, boolean ok) {
         Job j = jobs.remove(id);
         if (j == null) return;
@@ -220,6 +244,7 @@ final class Speech {
             String name = name(say, parts);
             Job old = byText.get(name);
             if (old != null) return old;
+            if (!voice.equals(voiceNow) && missed < TRIES) tune();
             String id = "u" + (++jobSerial);
             Job j = new Job(new File(cacheDir(), id + ".wav"), parts == null ? 1 : parts.size());
             byText.put(name, j);

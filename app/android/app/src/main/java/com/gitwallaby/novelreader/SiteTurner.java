@@ -7,7 +7,7 @@ import android.webkit.ValueCallback;
 
 /**
  * 部品: 次の話へ進む役。『次へ』は、1話を読み終えてから、そのサイト自身のリンクを1回だけ押す
- * (先読み・巡回はしない。前の切り替えから15秒以上あける)。
+ * (先読み・巡回はしない。読み上げ中は、前の切り替えから15秒以上あける)。
  */
 final class SiteTurner implements Player.Follower, Player.Returner {
     private static final long WAIT_BEFORE = 2000;
@@ -51,7 +51,9 @@ final class SiteTurner implements Player.Follower, Player.Returner {
                     player.followFailed(ticket, "end");
                     return;
                 }
-                long wait = Math.max(WAIT_BEFORE, lastTurn + MIN_GAP - SystemClock.elapsedRealtime());
+                long since = SystemClock.elapsedRealtime() - lastTurn;
+                // 止めたまま『次の文』『前の文』を押したときは、待たせず1回押す
+                long wait = player.playing() ? Math.max(WAIT_BEFORE, MIN_GAP - since) : Math.max(0, WAIT_BEFORE - since);
                 main.postDelayed(new Runnable() {
                     @Override
                     public void run() {

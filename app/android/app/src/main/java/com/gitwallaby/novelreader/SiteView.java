@@ -2,8 +2,8 @@ package com.gitwallaby.novelreader;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -22,7 +22,7 @@ import androidx.core.content.ContextCompat;
  * 小説サイトをそのまま表示する、アプリの中のブラウザ。画面(index.html)の本文の場所に重ねて置く。
  * ページは加工しない。サイト側へアプリの機能は一切見せない(JavaScript の橋渡しを足さない)。
  * 読み上げる文は、表示中のページから端末の中だけで取り出し(SiteScript)、保存も送信もしない。
- * 次の話へ進むのは SiteTurner。『文字を隠す』は、上に無地の板をかぶせるだけ。
+ * 次の話へ進むのは SiteTurner。『非表示』は、上に無地の板をかぶせるだけ。ページを待つ間は SiteWait を重ねる。
  */
 final class SiteView {
     interface Listener {
@@ -57,10 +57,8 @@ final class SiteView {
     private FrameLayout frame;
     private WebView web;
     private View cover;
+    private SiteWait waiting;
     private float left, top;
-    /** 手で動かした時刻。その後の数秒は、勝手に動かさない */
-    private long touched = -HOLD;
-    private static final long HOLD = 6000;
 
     SiteView(AppCompatActivity activity, View appView, Player player, Listener listener) {
         this.activity = activity;
@@ -71,11 +69,6 @@ final class SiteView {
         turner = new SiteTurner(this, player);
         opener = new SiteOpener(this);
         touch = new SiteTouch(ViewConfiguration.get(activity).getScaledTouchSlop(), new SiteTouch.Use() {
-            @Override
-            public void touched() {
-                touched = SystemClock.elapsedRealtime();
-            }
-
             @Override
             public void dragged() {
                 SiteView.this.listener.onDrag();
@@ -146,7 +139,20 @@ final class SiteView {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap icon) {
+                await(SiteWait.PAGE, true);
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                await(SiteWait.PAGE, false);
+                // 年齢の確認など、頼んだ話と違うページが開いたら、そのページを見せる
+                if (!opener.wants(clean(url))) await(SiteWait.OPEN, false);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                await(SiteWait.PAGE, false);
                 listener.onPage(clean(url), view.canGoBack());
             }
 
@@ -162,11 +168,13 @@ final class SiteView {
                 return true;
             }
         });
+        waiting = new SiteWait(activity);
         cover = new View(activity);
         cover.setClickable(true);
         cover.setVisibility(View.GONE);
         frame.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         frame.addView(cover, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        frame.addView(waiting.view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         ((ViewGroup) appView.getParent()).addView(frame, new ViewGroup.LayoutParams(1, 1));
         frame.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
@@ -182,21 +190,43 @@ final class SiteView {
         // 開いたことがあるサイトなら、前に見ていたページのまま
         Uri now = web.getUrl() == null ? null : Uri.parse(web.getUrl());
         String want = Uri.parse(url).getHost();
-        if (now == null || now.getHost() == null || !now.getHost().endsWith(want)) web.loadUrl(url);
+        if (now == null || now.getHost() == null || !now.getHost().endsWith(want)) load(url);
         else listener.onPage(clean(web.getUrl()), web.canGoBack());
     }
 
     /** 前に読んでいた話のページを開いて、本文を取り出す */
-    void resume(String url, boolean hidden, Got got) {
+    void resume(String url, boolean hidden, final Got got) {
         appear(hidden);
-        if (!showing(url)) web.loadUrl(url);
+        await(SiteWait.OPEN, true);
+        if (!showing(url)) load(url);
         else listener.onPage(url, web.canGoBack());
-        opener.read(url, got);
+        opener.read(url, new Got() {
+            @Override
+            public void got(Book book) {
+                await(SiteWait.OPEN, false);
+                got.got(book);
+            }
+        });
+    }
+
+    private void load(String url) {
+        await(SiteWait.PAGE, true);
+        web.loadUrl(url);
+    }
+
+    private void await(int why, boolean on) {
+        if (waiting != null) waiting.set(why, on);
+    }
+
+    /** となりの話を待っている間(on)は、読み込み中を見せる */
+    void turning(boolean on) {
+        await(SiteWait.TURN, on);
     }
 
     private void appear(boolean hidden) {
         create();
         opener.cancel();
+        await(SiteWait.OPEN, false);
         hidden(hidden);
         frame.setVisibility(View.VISIBLE);
         back.setEnabled(true);
@@ -260,6 +290,8 @@ final class SiteView {
             frame.removeAllViews();
         }
         if (web != null) web.destroy();
+        if (waiting != null) waiting.cancel();
+        waiting = null;
         frame = null;
         web = null;
         cover = null;
@@ -319,20 +351,13 @@ final class SiteView {
                     return;
                 }
                 if (sentence < 0 || !showing(page)) return;
-                release();
                 listener.onTap(page, sentence);
             }
         });
     }
 
-    /** 『手で動かした直後は動かさない』を解く(自分で頼んだとき) */
-    void release() {
-        touched = -HOLD;
-    }
-
-    /** 読んでいる文を画面の真ん中へ。読んでいる話のページを開いているときだけ */
-    void focus(String from, int sentence) {
-        if (!visible() || !showing(from) || SystemClock.elapsedRealtime() - touched < HOLD) return;
-        script.show(web, sentence);
+    /** 読んでいる文を画面の真ん中(low なら一番下)へ。読んでいる話のページを開いているときだけ */
+    void focus(String from, int sentence, boolean low) {
+        if (visible() && showing(from)) script.show(web, sentence, low);
     }
 }

@@ -7,8 +7,6 @@ import android.view.View;
 /** 部品: サイトの画面の指の動きを、『なぞった』と『1回押した』に分ける。指の動きは、そのままページにも渡る */
 final class SiteTouch implements View.OnTouchListener {
     interface Use {
-        void touched();
-
         void dragged();
 
         /** fx, fy: 画面の左上が0、右下が1 */
@@ -39,7 +37,6 @@ final class SiteTouch implements View.OnTouchListener {
 
     @Override
     public boolean onTouch(View v, MotionEvent e) {
-        use.touched();
         long now = SystemClock.elapsedRealtime();
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {

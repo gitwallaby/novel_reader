@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="nr_bg">#10141D</color>
+    <color name="nr_sub">#9CA8BD</color>
 </resources>

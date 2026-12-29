@@ -16,7 +16,7 @@ import org.json.JSONObject;
 
 /**
  * 画面(index.html)と読み上げの本体をつなぐ部品。
- * fetch / open / resume / work / text / play / pause / nextPage / prevPage / chapter / jump / options / status / outputs / setOutput
+ * fetch / open / resume / work / text / play / pause / nextPage / prevPage / sentence / chapter / jump / options / status / outputs / setOutput
  * voices / preview / previewChime / words / setWord / siteFocus
  * lists / learn / forget / mark / unmark / sleep / catchBack
  * siteOpen / siteRect / siteAway / siteBack / siteClose / sitePlay / siteContents / narouInfo / shield
@@ -294,6 +294,13 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         call.resolve(state());
     }
 
+    /** 次の文(dir=1)・前の文(dir=-1)を1つだけ */
+    @PluginMethod
+    public void sentence(PluginCall call) {
+        player.sentence(call.getInt("dir", 1));
+        call.resolve(state());
+    }
+
     /** 次の話・前の話。サイトを開いていて読み上げていないときは、表示中のページのリンクを1回押す */
     @PluginMethod
     public void chapter(final PluginCall call) {
@@ -315,15 +322,13 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         });
     }
 
-    /** 読んでいる文をサイトの画面の真ん中へ */
+    /** 読んでいる文を、サイトの画面の真ん中(low なら一番下)へ */
     @PluginMethod
     public void siteFocus(final PluginCall call) {
         ui(new Runnable() {
             @Override
             public void run() {
-                if (site == null) return;
-                if (on(call, "now")) site.release();
-                site.focus(call.getString("url", ""), call.getInt("sentence", 0));
+                if (site != null) site.focus(call.getString("url", ""), call.getInt("sentence", 0), on(call, "low"));
             }
         });
         call.resolve();
@@ -339,8 +344,8 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
             public void run() {
                 player.voices(new Player.VoiceList() {
                     @Override
-                    public void got(List<String[]> engines, List<String> voices) {
-                        call.resolve(Reply.voices(engines, voices));
+                    public void got(List<String[]> engines, List<String> voices, String standard) {
+                        call.resolve(Reply.voices(engines, voices, standard));
                     }
                 });
             }
@@ -610,6 +615,12 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
 
     @Override
     public void onState() {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.turning(player.turning());
+            }
+        });
         notifyListeners("state", state());
     }
 

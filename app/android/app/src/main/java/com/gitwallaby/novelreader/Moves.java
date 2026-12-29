@@ -42,6 +42,7 @@ final class Moves {
             if (!episodes.pending() && episodes.can(book)) {
                 hushAll();
                 episodes.atEnd(run.gen, book);
+                host.changed();
             }
         } else if (episodes.can(book)) {
             episodes.step(book.key, true);
@@ -51,6 +52,22 @@ final class Moves {
     void prevPage() {
         Book book = host.book();
         if (book != null && book.prevPage()) moved();
+    }
+
+    /** 次の文(dir>0)・前の文(dir<0)を1つだけ。話の端では、次の話の最初の文・前の話の最後の文へ */
+    void sentence(int dir) {
+        Book book = host.book();
+        if (book == null) return;
+        boolean next = dir > 0;
+        int was = book.chapter;
+        if (next ? book.advance() : book.retreat()) {
+            if (run.playing && next && book.chapter != was) reading.announce = true;
+            moved();
+        } else if (episodes.can(book) && (next || episodes.canGoBack()) && !episodes.pending()) {
+            if (run.playing) hushAll();
+            episodes.ask(run.gen, book.key, next, !next);
+            host.changed();
+        }
     }
 
     /** 次の話(dir>0)・前の話(dir<0) */
@@ -65,7 +82,8 @@ final class Moves {
                 episodes.step(book.key, next);
             } else if (!episodes.pending()) {
                 hushAll();
-                episodes.ask(run.gen, book.key, next);
+                episodes.ask(run.gen, book.key, next, false);
+                host.changed();
             }
             return;
         }
@@ -94,6 +112,7 @@ final class Moves {
     }
 
     private void moved() {
+        episodes.clear();
         notebook.moved(host.book(), run.playing);
         if (run.playing) host.restart();
         host.changed();

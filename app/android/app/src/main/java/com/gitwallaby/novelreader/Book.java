@@ -155,11 +155,26 @@ final class Book {
         return -1;
     }
 
+    /** 次の文。話の最後の文なら、次の話の最初の文。無ければ false(現在地は変えない) */
     boolean advance() {
         int[] n = following(chapter, sentence);
         if (n == null) return false;
         chapter = n[0];
         sentence = n[1];
+        return true;
+    }
+
+    /** 前の文。話の最初の文なら、前の話の最後の文。無ければ false(現在地は変えない) */
+    boolean retreat() {
+        if (chapters.length == 0) return false;
+        if (sentence > 0) {
+            sentence--;
+            return true;
+        }
+        int to = chapterToward(-1);
+        if (to < 0) return false;
+        chapter = to;
+        sentence = chapters[to].say.length - 1;
         return true;
     }
 

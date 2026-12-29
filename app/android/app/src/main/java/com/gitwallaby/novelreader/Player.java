@@ -159,19 +159,31 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         return episodes.waiting(ticket);
     }
 
-    @Override
-    public synchronized boolean turnPage(int my) {
-        return episodes.atEnd(my, book);
+    /** となりの話が開くのを待っているか */
+    boolean turning() {
+        return episodes.pending();
     }
 
-    /** 次の話が取れた。最初から読み続ける */
+    @Override
+    public synchronized boolean turnPage(int my) {
+        if (!episodes.atEnd(my, book)) return false;
+        changed();
+        return true;
+    }
+
+    /** 頼んだ話が取れた。読み上げ中なら読み続け、止まっていれば、いまの場所をそこへ置くだけ */
     synchronized void follow(int ticket, Book b) {
         if (!waiting(ticket)) return;
         b.pageSize = book.pageSize;
         book = b;
-        episodes.arrived();
-        reading.announce = true;
-        notebook.moved(book, true);
+        boolean last = episodes.arrived();
+        if (last) book.moveTo(0, book.sentenceCount() - 1);
+        notebook.moved(book, run.playing);
+        if (!run.playing) {
+            changed();
+            return;
+        }
+        reading.announce = !last;
         wake.acquire(4 * 60 * 60 * 1000L);
         restart();
         changed();
@@ -180,6 +192,11 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
     void followFailed(int ticket, String why) {
         synchronized (this) {
             if (!waiting(ticket)) return;
+            if (!run.playing) {
+                episodes.clear();
+                changed();
+                return;
+            }
         }
         stop(why);
     }
@@ -271,11 +288,12 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
                 return true;
             }
         });
-        to.got(speech.engines(), speech.voices());
+        to.got(speech.engines(), speech.voices(), speech.standard());
     }
 
     interface VoiceList {
-        void got(List<String[]> engines, List<String> voices);
+        /** standard=声を選ばないときに使われる声の名前(分からなければ空) */
+        void got(List<String[]> engines, List<String> voices, String standard);
     }
 
     // ---- 読み方の辞書 ----
@@ -335,6 +353,11 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
 
     synchronized void prevPage() {
         moves.prevPage();
+    }
+
+    /** 次の文(dir>0)・前の文(dir<0) */
+    synchronized void sentence(int dir) {
+        moves.sentence(dir);
     }
 
     /** 次の話(dir>0)・前の話(dir<0) */
@@ -397,6 +420,7 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         speaker.hush();
         synchronized (this) {
             boolean was = run.playing;
+            boolean asked = episodes.pending();
             run.playing = false;
             if (audition.end()) {
                 focus.drop();
@@ -413,8 +437,8 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
                 if ("sleep".equals(why)) sleep.clear();
                 if (book != null) notebook.heard(book);
                 focus.drop();
-                changed();
             }
+            if (was || asked) changed();
         }
     }
 

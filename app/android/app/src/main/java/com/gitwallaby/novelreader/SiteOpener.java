@@ -12,6 +12,7 @@ final class SiteOpener {
     private final SiteView view;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int serial = 0;
+    private String wanted = "";
 
     SiteOpener(SiteView view) {
         this.view = view;
@@ -19,12 +20,19 @@ final class SiteOpener {
 
     void cancel() {
         serial++;
+        wanted = "";
         main.removeCallbacksAndMessages(null);
+    }
+
+    /** いま待っているページか */
+    boolean wants(String url) {
+        return url.equals(wanted);
     }
 
     /** 取れなければ null を渡す。途中でやめたら何も渡さない */
     void read(String url, SiteView.Got got) {
         cancel();
+        wanted = url;
         await(serial, url, SystemClock.elapsedRealtime() + LIMIT, got);
     }
 

@@ -29,6 +29,7 @@ final class Reply {
             }
             o.put("playing", player.playing());
             o.put("reason", player.reason());
+            o.put("waiting", player.turning());
             o.put("marked", player.marked());
             o.put("sleep", player.sleepMode());
             o.put("sleepLeft", player.sleepLeft());
@@ -92,7 +93,7 @@ final class Reply {
         return o;
     }
 
-    static JSObject voices(List<String[]> engines, List<String> voices) {
+    static JSObject voices(List<String[]> engines, List<String> voices, String standard) {
         JSArray e = new JSArray();
         for (String[] x : engines) {
             JSObject o = new JSObject();
@@ -105,6 +106,7 @@ final class Reply {
         JSObject r = new JSObject();
         r.put("engines", e);
         r.put("voices", v);
+        r.put("standard", standard);
         return r;
     }
 

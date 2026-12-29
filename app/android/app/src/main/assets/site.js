@@ -210,16 +210,19 @@
     return null;
   }
 
-  /* 読んでいる文が画面の真ん中に来るように動かす(位置を変えるだけで、ページは書き換えない) */
-  function show(win, doc, href, index) {
+  /* 読んでいる文が画面の真ん中に来るように動かす(位置を変えるだけで、ページは書き換えない)。
+     low なら、文の下の端を画面の一番下に合わせる(画面より長い文は、頭を上に) */
+  var GAP = 4;
+  function show(win, doc, href, index, low) {
     var r = locate(doc, href, index);
     if (!r) return false;
     var box = r.getBoundingClientRect();
     if (!box.height) return false;
     var calm = win.matchMedia && win.matchMedia("(prefers-reduced-motion:reduce)").matches;
-    var inner = scroller(win, doc, r), middle = win.innerHeight / 2;
-    if (inner) { var f = inner.getBoundingClientRect(); middle = (f.top + f.bottom) / 2; }
-    (inner || win).scrollBy({ top: (box.top + box.bottom) / 2 - middle, behavior: calm ? "auto" : "smooth" });
+    var inner = scroller(win, doc, r), top = 0, bottom = win.innerHeight;
+    if (inner) { var f = inner.getBoundingClientRect(); top = f.top; bottom = f.bottom; }
+    var by = !low ? (box.top + box.bottom - top - bottom) / 2 : box.height > bottom - top - GAP ? box.top - top : box.bottom - bottom + GAP;
+    (inner || win).scrollBy({ top: by, behavior: calm ? "auto" : "smooth" });
     return true;
   }
 
