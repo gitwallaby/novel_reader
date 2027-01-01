@@ -94,10 +94,24 @@ final class SiteView {
         activity.getOnBackPressedDispatcher().addCallback(activity, back);
     }
 
+    /** 画面で登録してあるサイトのホスト名(開くたびに画面から届く) */
+    private static volatile String[] added = new String[0];
+
+    static void allow(String[] hosts) {
+        added = hosts;
+    }
+
     static boolean allowedHost(Uri u) {
         if (u == null || !"https".equals(u.getScheme()) || u.getHost() == null) return false;
         String h = u.getHost();
-        return h.equals("syosetu.com") || h.endsWith(".syosetu.com") || h.equals("kakuyomu.jp") || h.endsWith(".kakuyomu.jp");
+        if (within(h, "syosetu.com") || within(h, "kakuyomu.jp")) return true;
+        for (String base : added) if (base.indexOf('.') > 0 && within(h, base)) return true;
+        return false;
+    }
+
+    /** そのホストか、その下のホスト */
+    private static boolean within(String host, String base) {
+        return host.equals(base) || host.endsWith("." + base);
     }
 
     static String clean(String url) {
@@ -192,11 +206,19 @@ final class SiteView {
 
     void open(String url, boolean hidden) {
         appear(hidden);
-        // 開いたことがあるサイトなら、前に見ていたページのまま
-        Uri now = web.getUrl() == null ? null : Uri.parse(web.getUrl());
-        String want = Uri.parse(url).getHost();
-        if (now == null || now.getHost() == null || !now.getHost().endsWith(want)) load(url);
+        if (!there(url)) load(url);
         else listener.onPage(clean(web.getUrl()), web.canGoBack(), web.canGoForward());
+    }
+
+    /** そのサイトを開いたままなら、前に見ていたページのままにする。サイトの中の1か所を登録した場合は、その下にいるときだけ */
+    private boolean there(String top) {
+        Uri now = web.getUrl() == null ? null : Uri.parse(web.getUrl());
+        Uri want = Uri.parse(top);
+        if (now == null || now.getHost() == null || want.getHost() == null) return false;
+        String host = want.getHost().startsWith("www.") ? want.getHost().substring(4) : want.getHost();
+        if (!within(now.getHost(), host)) return false;
+        String path = want.getPath();
+        return path == null || path.length() <= 1 || clean(web.getUrl()).startsWith(top);
     }
 
     /** 前に読んでいた話のページを開いて、本文を取り出す */

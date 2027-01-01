@@ -1,4 +1,5 @@
 /* 小説サイトの、いま開いている話のページから、読み上げる文と『次へ』『前へ』を見つける。作品の目次のページからは、話の一覧を読み取る。
+   なろう・カクヨムは目印で、自分で追加したサイトは『字がいちばん多くまとまっている所』を本文とみなす。
    ページは書き換えない(読むだけ。『次へ』『前へ』はサイト自身のリンクを1回押すだけ。読んでいる所へは表示の位置を動かすだけ)。取り出した文は端末の中だけで使う。
    アプリの中のブラウザ(SiteView.java)がこのファイルを読み込んで使う。 */
 (function (root) {
@@ -26,17 +27,66 @@
       contents: kakuyomuContents
     }
   ];
-  var NEXT_TEXT = /^(次へ|次の話|次のエピソード|次の話へ)\s*[>＞»→]*$/;
-  var PREV_TEXT = /^[<＜«←]*\s*(前へ|前の話|前のエピソード|前の話へ)$/;
+  var NEXT_TEXT = /^(次へ|次の話|次のエピソード|次の話へ|次のページ|次ページ)\s*[>＞»→]*$/;
+  var PREV_TEXT = /^[<＜«←]*\s*(前へ|前の話|前のエピソード|前の話へ|前のページ|前ページ)$/;
+
+  /* ---- 追加したサイト(目印が分からない所) ---- */
+  /* 本文とみなすのに要る字の数。これより少ないページ(入口や一覧)は読まない */
+  var ENOUGH = 150;
+  var INLINE = /^(span|ruby|rb|rt|rp|em|strong|b|i|font|u|s|small|big|sup|sub|mark|br|wbr)$/;
+  var NOISE = /^(a|nav|header|footer|aside|form|script|style|noscript|select|button|ul|ol|menu|figure|iframe|svg)$/;
+
+  /* まとまり(段落などの入れ物)ごとに字を数え、段落と短い行の分は、すぐ上の入れ物にも足して、いちばん多い所 */
+  function mainBody(doc) {
+    var own = new Map(), sum = new Map(), best = null, most = ENOUGH - 1;
+    (function walk(node, block) {
+      for (var n = node.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3) {
+          var len = n.nodeValue.replace(/\s+/g, "").length;
+          if (len) own.set(block, (own.get(block) || 0) + len);
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        var t = n.tagName.toLowerCase();
+        if (NOISE.test(t) || t === "rt" || t === "rp") continue;
+        if (INLINE.test(t)) walk(n, block);
+        else if (n.getClientRects().length) walk(n, n);
+      }
+    })(doc.body, doc.body);
+    own.forEach(function (len, e) {
+      sum.set(e, (sum.get(e) || 0) + len);
+      if ((e.tagName === "P" || len < ENOUGH) && e !== doc.body && e.parentElement) sum.set(e.parentElement, (sum.get(e.parentElement) || 0) + len);
+    });
+    /* 同じ数なら、内側の方 */
+    sum.forEach(function (len, e) { if (len > most || (len === most && best && best.contains(e))) { most = len; best = e; } });
+    if (!best) return [];
+    /* 本文が同じ名前の欄に分かれていれば、まとめて読む */
+    if (!best.className || best === doc.body) return [best];
+    return Array.prototype.filter.call(best.parentElement.children, function (e) {
+      return e === best || (e.tagName === best.tagName && e.className === best.className && sum.has(e));
+    });
+  }
+  /* 本文の前にある、いちばん近い見出し(サイトの上の帯の中のものは除く) */
+  function heading(doc) {
+    var body = mainBody(doc)[0];
+    if (!body) return [];
+    var found = Array.prototype.filter.call(doc.querySelectorAll("h1,h2"), function (h) {
+      return !h.closest("header,nav,aside") && !body.contains(h) && h.compareDocumentPosition(body) & 4 && h.textContent.trim();
+    });
+    return found.slice(-1);
+  }
+  var OTHER = { body: mainBody, title: heading, work: [], next: ["a[rel~=next]"], prev: ["a[rel~=prev]"], contents: nothing, other: true };
 
   function site(href) {
     var u;
     try { u = new URL(href); } catch (e) { return null; }
     if (u.protocol !== "https:") return null;
     for (var i = 0; i < SITES.length; i++) if (SITES[i].host.test(u.hostname)) return SITES[i];
-    return null;
+    return OTHER;
   }
+  /* list は目印の並び。追加したサイトでは、探し方そのもの */
   function first(doc, list) {
+    if (typeof list === "function") return list(doc);
     for (var i = 0; i < list.length; i++) {
       var found = doc.querySelectorAll(list[i]);
       if (found.length) return Array.prototype.slice.call(found);
@@ -117,7 +167,7 @@
     raw.forEach(function (l) { var from = say.length; sentences(l.t, say); if (say.length > from) heads.push(from); });
     if (!say.length) return none;
     var title = textOf(doc, s.title);
-    var work = textOf(doc, s.work) || String(doc.title || "").split(" - ")[s.host.test("kakuyomu.jp") ? 1 : 0] || "";
+    var work = textOf(doc, s.work) || String(doc.title || "").split(" - ")[s.host && s.host.test("kakuyomu.jp") ? 1 : 0] || "";
     if (title) {
       say.unshift(title);
       heads = [0].concat(heads.map(function (h) { return h + 1; }));
@@ -136,6 +186,8 @@
     var to;
     try { to = new URL(found.getAttribute("href"), href); } catch (e) { return null; }
     if (to.protocol !== "https:" || !site(to.href) || to.href.split("#")[0] === String(href).split("#")[0]) return null;
+    /* 追加したサイトでは、同じホストの中だけ */
+    if (s.other ? to.hostname !== new URL(href).hostname : site(to.href).other) return null;
     return found;
   }
 

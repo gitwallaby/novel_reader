@@ -63,7 +63,7 @@ h2{font-size:var(--f1);color:var(--sub);margin:var(--s1) 0 0}
 .bar{height:var(--bar);border-radius:var(--bar);background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--ac);transition:width var(--quick)}
 .bar.full i{background:var(--good)}
-/* 本棚・履歴・しおり */
+/* 本棚・履歴 */
 #list{padding:var(--s2);display:flex;flex-direction:column;gap:var(--s1)}
 .card{display:flex;gap:var(--s1);align-items:stretch;animation:rise var(--quick) ease-out}
 .card>.open{display:flex;flex-direction:column;gap:var(--s1);text-align:left;border-radius:var(--r2);padding:var(--s2) var(--s3)}
@@ -103,26 +103,33 @@ body.nv-big{--row:var(--tap);--bar3:clamp(48px,7.5vh,72px);--slide:32px}
 #miniTop,#mini{gap:var(--s1);padding:var(--s1) var(--s2)}
 #miniTop{background:var(--panel)}
 #miniTop button,#mini button{min-height:var(--row);padding:0}
-#miniBack,#miniForward,#miniPrev,#miniNext{color:var(--fg)}
+#miniBack,#miniForward,#miniPrev,#miniNext,#read,#listen{color:var(--fg)}
 #miniRow button{min-height:var(--bar3);font-weight:700;border-radius:var(--r2)}
 .even{align-items:stretch}
 .even>button{flex:1 1 0;min-width:0}
 #seek{min-height:var(--slide)}
-body:not(.nv-big) #read,body:not(.nv-big) #miniDict,body.nv-big #listen{display:none}
+body:not(.nv-big) #read,body:not(.nv-big) #miniDict,body:not(.nv-big) #miniPlay,body.nv-big #listen{display:none}
+/* 『◀◀』と『前』は、押し間違えないように少し離す */
+#miniPrevs{gap:var(--s3)}
 /* 位置の数は、棒を動かしている間だけ、棒の上に出す */
 #miniSeek{position:relative}
 #pos{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);z-index:1;padding:var(--s1) var(--s3);border-radius:var(--r1);background:var(--soft);color:var(--fg);font-size:var(--f2);white-space:nowrap}
 #miniSeek:not(.held) #pos{display:none}
-/* 『現在地へ』は、手で動かして追いかけを休んでいる間だけ見せる */
-body:not(.nv-away) .here{display:none}
-#miniTop .here{color:var(--ac);font-size:var(--f1)}
+/* 『現在地へ』は、手で動かして追いかけを休んでいる間だけ青くなって押せる */
+#miniHere{font-size:var(--f1)}
+#miniHere:not(:disabled){background:var(--ac);color:var(--on-ac);border-color:var(--ac);font-weight:700}
+#miniHere:disabled{color:var(--sub)}
 /* 設定などの欄を開いている間は、窓を再生のボタンだけにして、欄の場所を広くとる */
-body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){display:none}
+body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),body.nv-sheet:not(.nv-big) #mini{display:none!important}
+/* 作品を足す欄 */
+#adder{max-height:60vh;overflow:auto}
+#siteForm input{width:100%}
 @media (max-height:620px){.bottom{gap:0;padding-top:0;padding-bottom:0}.top{padding-top:var(--s1);padding-bottom:var(--s1)}button.main{min-height:var(--tap)}body.nv-big{--bar3:48px}.dial>span{line-height:1}}
 /* 横向き: 窓を左右に分けて、文の場所を残す */
 @media (orientation:landscape) and (max-height:480px){
   body[data-screen="listen"] #mini{flex-direction:row;align-items:stretch;column-gap:var(--s3)}
   #mini>.stack{flex:1;min-width:0;justify-content:space-between}
+  body:not(.nv-big) #miniRow button{flex:1}
   body.nv-big{--bar3:var(--tap)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -147,7 +154,6 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     <div id="pace" class="row"></div>
     <div id="voiceRow" class="row"></div>
     <label>眠るまで <select id="sleep"></select></label>
-    <label id="markRow" data-on="listen">しおり </label>
   </div>
   <h2 id="outsHead">出力先</h2>
   <div id="outs" class="stack" aria-label="出力先"></div>
@@ -189,10 +195,14 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
   <div id="tocAfter" class="stack"></div>
 </section>
 <section id="adder" class="box bottom" data-on="shelf" hidden>
-  <div id="sources" class="row"></div>
+  <div id="sources" class="stack"></div>
   <div id="aozoraRow" class="stack" hidden>
     <div id="urlRow" class="row"><input id="url" class="grow" type="url" aria-label="青空文庫のXHTMLのアドレス"></div>
     <a class="small" href="https://www.aozora.gr.jp/">青空文庫</a>
+  </div>
+  <div id="siteForm" class="stack" hidden>
+    <input id="siteName" type="text" maxlength="30" aria-label="サイトの名前" placeholder="名前">
+    <input id="siteUrl" type="url" inputmode="url" aria-label="最初に開くアドレス" placeholder="https://">
   </div>
 </section>
 <footer class="box bottom" data-on="shelf">
@@ -212,7 +222,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
 <script>
 (function(){
   "use strict";
-  var VER = "202701011136";
+  var VER = "202701011642";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
 
@@ -250,8 +260,21 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     /* 線の絵 */
     line: function(d){ var s = Icon.box(); Icon.add(s, "path", { d:d, fill:"none", stroke:"currentColor", "stroke-width":2.6, "stroke-linecap":"round", "stroke-linejoin":"round" }); return s; },
     box: function(){ var s = document.createElementNS(Icon.NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); return s; },
-    play: function(){ return Icon.solid("M6 3.5 20.5 12 6 20.5z"); },
-    pause: function(){ return Icon.solid("M5.5 4h4.5v16H5.5zM14 4h4.5v16H14z"); },
+    /* 再生と一時停止(三角と2本の縦棒) */
+    playPause: function(){ return Icon.solid("M1.5 4 12.5 12 1.5 20zM14 4h3.5v16H14zM19.5 4H23v16h-3.5z"); },
+    /* 聴く: ヘッドホン */
+    headphones: function(){
+      var s = Icon.line("M4 15v-3a8 8 0 0 1 16 0v3");
+      Icon.add(s, "path", { d:"M2.5 13.5H8V21H5a2.5 2.5 0 0 1-2.5-2.5zM21.5 13.5H16V21h3a2.5 2.5 0 0 0 2.5-2.5z", fill:"currentColor" });
+      return s;
+    },
+    /* 読む: 本を開いて読んでいる人 */
+    reader: function(){
+      var s = Icon.box();
+      Icon.add(s, "circle", { cx:12, cy:5, r:3.6, fill:"currentColor" });
+      Icon.add(s, "path", { d:"M2 11.5c4-.5 7.5.5 10 2.7 2.5-2.2 6-3.2 10-2.7V20c-4-.5-7.5.3-10 2.5C9.5 20.3 6 19.5 2 20zM12 14.2v8.3", fill:"none", stroke:"currentColor", "stroke-width":2, "stroke-linejoin":"round", "stroke-linecap":"round" });
+      return s;
+    },
     prev: function(){ return Icon.solid("M12 5v14L1.5 12zM22.5 5v14L12 12z"); },
     next: function(){ return Icon.solid("M1.5 5 12 12 1.5 19zM12 5l10.5 7L12 19z"); },
     back: function(){ return Icon.line("M19 4v10H5M10 9l-5 5 5 5"); },
@@ -326,7 +349,10 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       var n = /^web:https:\/\/([a-z0-9]+)\.syosetu\.com\/(n[0-9]+[a-z]+)(\/|$)/.exec(key);
       if(n) return "narou:" + n[1] + "/" + n[2];
       var k = /^web:https:\/\/kakuyomu\.jp\/works\/([0-9]+)(\/|$)/.exec(key);
-      return k ? "kakuyomu:" + k[1] : key;
+      if(k) return "kakuyomu:" + k[1];
+      /* 追加したサイト: 最後が番号のアドレスは、その手前が同じなら同じ作品 */
+      var p = /^web:https:\/\/([^\/?#]+\/(?:[^\/?#]+\/)+)[0-9]+(\.html?)?\/?$/.exec(key);
+      return p ? "page:" + p[1] : key;
     },
     of: function(key){
       var id = Num.id(String(key || ""));
@@ -382,7 +408,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
 
   /* ===== part:Deck(再生の窓と、画面の一番上の段。小さい形=読む、大きい形=聴く。大きい形では、読んでいる文が窓のすぐ上に来て、続きは窓に隠れる) ===== */
   var Deck = {
-    big: false, timer: 0, shown: null,
+    big: false, timer: 0,
     set: function(on){
       on = !!on;
       if(on === Deck.big) return;
@@ -403,30 +429,28 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     },
     paint: function(st){
       var b = $("miniPlay"), on = !!st.playing;
-      if(Deck.shown !== on){ Deck.shown = on; b.textContent = ""; b.appendChild(on ? Icon.pause() : Icon.play()); b.setAttribute("aria-label", on ? "一時停止" : "再生"); }
+      b.setAttribute("aria-label", on ? "一時停止" : "再生");
       /* 止めたまま、となりの話を待っている間 */
       b.disabled = !!st.waiting && !on;
     },
-    /* 上から: 一番上の段 / (ページ) / 道具の段 / 位置の棒 / 前の段 / 次話・再生・次の文(1段に1つ) */
+    /* 上から: 一番上の段 / (ページ) / 道具の段 / 位置の棒 / 前の段 / 次・再生(聴くだけ)・次の文(1段に1つ) */
     build: function(){
       var top = $("miniTop"), tools = $("miniTools"), prevs = $("miniPrevs"), row = $("miniRow");
       Btn({ into:top, id:"miniHome", text:"本棚", tap:Screens.shelf });
       Btn({ into:top, id:"miniBack", cls:"icon", label:"前のページへ戻る", disabled:true, inside:[Icon.back()], tap:function(){ if(Nv) Nv.siteBack(); } });
       Btn({ into:top, id:"miniForward", cls:"icon", label:"戻る前のページへ進む", disabled:true, inside:[Icon.forward()], tap:function(){ if(Nv) Nv.siteForward(); } });
-      Btn({ into:top, id:"miniHere", cls:"here", text:"現在地へ", label:"いま読んでいる所へ戻る", tap:Follow.back });
       Settings.gear(top, "gearTop");
       Btn({ into:tools, id:"toc", text:"目次", disabled:true, tap:Toc.open });
-      Btn({ into:tools, id:"read", text:"読む", tap:function(){ Deck.set(false); } });
-      Btn({ into:tools, id:"listen", text:"聴く", tap:Deck.listen });
+      Btn({ into:tools, id:"read", cls:"icon", label:"読む", inside:[Icon.reader()], tap:function(){ Deck.set(false); } });
+      Btn({ into:tools, id:"listen", cls:"icon", label:"聴く", inside:[Icon.headphones()], tap:Deck.listen });
       Btn({ into:tools, id:"miniDict", text:"📖", label:"読み方の辞書", tap:Dict.fromWindow });
       Hide.button(tools);
-      Settings.gear(tools, "gear");
-      Btn({ into:prevs, id:"miniPrevChapter", text:"前話", label:"前の話", disabled:true, tap:function(){ Controls.chapter(-1); } });
+      Btn({ into:tools, id:"miniHere", text:"現在地へ", label:"いま読んでいる所へ戻る", disabled:true, tap:Follow.back });
       Btn({ into:prevs, id:"miniPrev", cls:"icon", label:"前の文", disabled:true, inside:[Icon.prev()], tap:function(){ Controls.sentence(-1); } });
-      Btn({ into:row, id:"miniNextChapter", wide:true, text:"次話", label:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
-      Btn({ into:row, id:"miniPlay", cls:"icon accent", wide:true, tap:Controls.play });
+      Btn({ into:prevs, id:"miniPrevChapter", text:"前", label:"前の話", disabled:true, tap:function(){ Controls.chapter(-1); } });
+      Btn({ into:row, id:"miniNextChapter", wide:true, text:"次", label:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
+      Btn({ into:row, id:"miniPlay", cls:"icon accent", wide:true, label:"再生", inside:[Icon.playPause()], tap:Controls.play });
       Btn({ into:row, id:"miniNext", cls:"icon", wide:true, label:"次の文", disabled:true, inside:[Icon.next()], tap:function(){ Controls.sentence(1); } });
-      Btn({ into:$("markRow"), id:"mark", text:"はさむ", pressed:false, tap:function(){ Session.call("mark"); } });
     }
   };
 
@@ -453,7 +477,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     show: function(t){ Ui.write("msg", t); }
   };
 
-  /* ===== part:Item(本棚・履歴・しおりの1件。題名を出さない間は、番号と話数だけ) ===== */
+  /* ===== part:Item(本棚・履歴の1件。題名を出さない間は、番号と話数だけ) ===== */
   function Item(o){ this.o = o; }
   Item.prototype = {
     web: function(){ return Session.isWeb(this.o.key); },
@@ -486,21 +510,19 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     line.appendChild(Ui.el("span", works ? (named ? item.percent() : "") : item.when()));
     var inside = [Ui.el("b", item.title()), line];
     if(works) inside.push(Bar.make(item.part()));
-    if(tab.key === "marks" && o.head && named) inside.push(Ui.el("span", o.head, "small cut"));
     var card = Ui.el("div", "", "card");
     Btn({ into:card, cls:"open grow", inside:inside, tap:function(){ Work.go(o, !works); } });
     if(Shelf.tidy && tab.off) Btn({ into:card, text:"外す", label:item.title() + " 外す", tap:function(){ tab.off(o).then(Shelf.fill); } });
     return card;
   }
 
-  /* ===== part:Shelf(本棚・履歴・しおりの画面) ===== */
+  /* ===== part:Shelf(本棚・履歴の画面) ===== */
   var Shelf = {
     TABS: [
       { key:"works", text:"本棚", off:function(o){ Undo.add(o); return Promise.resolve(); } },
-      { key:"history", text:"履歴" },
-      { key:"marks", text:"しおり", off:function(o){ return Nv.unmark({ id:o.id }); } }
+      { key:"history", text:"履歴" }
     ],
-    data: { works:[], history:[], marks:[], old:[] },
+    data: { works:[], history:[], old:[] },
     tab: null, tidy: false, ready: !Nv,
     build: function(){
       Shelf.tab = Shelf.TABS[0];
@@ -589,11 +611,72 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     }
   };
 
-  /* ===== part:Adder(『＋』: 作品を足す。なろう・カクヨム・青空文庫) ===== */
+  /* ===== part:Sites(登録したサイト。覚えるのは名前と最初に開くアドレスだけで、この端末の中だけ) ===== */
+  var Sites = {
+    FIRST: [
+      { id:"kakuyomu", name:"カクヨム", url:"https://kakuyomu.jp/" },
+      { id:"narou", name:"小説家になろう", url:"https://syosetu.com/" }
+    ],
+    /* 自分で足したサイト */
+    own: [],
+    host: function(url){ try{ var u = new URL(url); return u.protocol === "https:" ? u.hostname : ""; }catch(e){ return ""; } },
+    /* 打ったアドレスを https の形に整える。使えなければ空 */
+    clean: function(text){
+      var t = String(text || "").trim();
+      if(!t || /\s/.test(t)) return "";
+      t = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t.replace(/^http:/i, "https:") : "https://" + t;
+      return /^[^.]+\..*[^.]$/.test(Sites.host(t)) ? new URL(t).href : "";
+    },
+    /* アプリの中で開いてよい所。url=これから開くページ */
+    hosts: function(url){
+      return Sites.FIRST.concat(Sites.own, url ? [{ url:url }] : []).map(function(s){ return Sites.host(s.url).replace(/^www\./, ""); }).filter(Boolean);
+    },
+    load: function(){
+      try{ Sites.own = (JSON.parse(Store.get("nv_sites", "[]")) || []).filter(function(s){ return s && s.name && Sites.host(s.url); }); }catch(e){ Sites.own = []; }
+    },
+    keep: function(){ Store.set("nv_sites", JSON.stringify(Sites.own)); },
+    add: function(){
+      var url = Sites.clean($("siteUrl").value);
+      if(!url){ Notice.show("アドレスを確かめてください"); return; }
+      Notice.show("");
+      Sites.own = Sites.own.filter(function(s){ return s.url !== url; }).concat({ name:$("siteName").value.trim() || Sites.host(url), url:url });
+      Sites.keep(); Sites.form(false); Sites.render();
+    },
+    form: function(on){
+      $("siteForm").hidden = !on; Ui.flag($("siteAdd"), "aria-expanded", on);
+      if(!on) $("siteName").value = $("siteUrl").value = "";
+      else Adder.aozora(false);
+    },
+    /* 足したサイトを外す。押し間違いを防ぐため、2回目で外す */
+    drop: function(site, b){
+      if(b.dataset.sure){ Sites.own = Sites.own.filter(function(s){ return s !== site; }); Sites.keep(); Sites.render(); return; }
+      b.dataset.sure = "1"; b.textContent = "本当に外す"; b.className = "accent";
+    },
+    render: function(){
+      var box = $("sources"); box.textContent = "";
+      Sites.FIRST.forEach(function(s){ Btn({ into:box, id:s.id, wide:true, text:s.name, tap:function(){ Site.open(s.url); } }); });
+      Sites.own.forEach(function(s){
+        var row = Ui.el("div", "", "row own");
+        Btn({ into:row, cls:"grow cut", text:s.name, tap:function(){ Site.open(s.url); } });
+        var off = Btn({ into:row, text:"外す", label:s.name + " を外す", tap:function(){ Sites.drop(s, off); } });
+        box.appendChild(row);
+      });
+      var last = Ui.el("div", "", "row");
+      Btn({ into:last, id:"aozora", cls:"small", text:"青空文庫", expanded:!$("aozoraRow").hidden, tap:function(){ Sites.form(false); Adder.aozora($("aozoraRow").hidden); } });
+      box.appendChild(last);
+      Btn({ into:last, id:"siteAdd", cls:"small push", text:"サイトを追加", expanded:!$("siteForm").hidden, tap:function(){ Sites.form($("siteForm").hidden); } });
+    },
+    build: function(){
+      Sites.load(); Sites.render();
+      Btn({ into:$("siteForm"), id:"siteSave", wide:true, text:"追加", tap:Sites.add });
+    }
+  };
+
+  /* ===== part:Adder(『＋』: 作品を足す。登録したサイトと青空文庫) ===== */
   var Adder = {
     open: function(on){
       $("adder").hidden = !on; Ui.flag($("add"), "aria-expanded", on);
-      if(on) Sheet.show(""); else Adder.aozora(false);
+      if(on){ Sheet.show(""); Sites.render(); } else { Adder.aozora(false); Sites.form(false); }
     },
     toggle: function(){ Adder.open($("adder").hidden); },
     aozora: function(on){ $("aozoraRow").hidden = !on; Ui.flag($("aozora"), "aria-expanded", on); },
@@ -638,7 +721,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
         })
       };
     },
-    /* 一覧の1件を押した。there=その場所から(履歴・しおり)。無ければ続きから */
+    /* 一覧の1件を押した。there=その場所から(履歴)。無ければ続きから */
     go: function(o, there){
       if(!Nv){ Notice.show("アプリで開いてください"); return; }
       Undo.back(Num.id(o.key));
@@ -687,7 +770,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       if(Screens.now !== "listen") return false;
       return Site.on ? !!st.count && st.key === "web:" + Site.pageUrl : Lines.now >= 0;
     },
-    set: function(off){ Follow.off = off; document.body.classList.toggle("nv-away", off); },
+    set: function(off){ Follow.off = off; $("miniHere").disabled = !off; },
     /* 手で動かした */
     away: function(){ Follow.moved = true; if(Follow.can()) Follow.set(true); },
     reset: function(){ Follow.moved = false; Follow.set(false); },
@@ -780,14 +863,11 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
     }
   };
 
-  /* ===== part:Listen(聴く画面の、題名・再生・位置・前後の話・しおりの見え方) ===== */
+  /* ===== part:Listen(聴く画面の、題名・再生・位置・前後の話の見え方) ===== */
   var Listen = {
     render: function(){
       var st = Session.st, size = Prefs.size, web = Session.isWeb(st.key);
       Deck.paint(st);
-      Ui.flag($("mark"), "aria-pressed", !!st.marked);
-      $("mark").textContent = st.marked ? "外す" : "はさむ";
-      $("mark").disabled = !st.count;
       Nap.show(st);
       var on = Listen.here(st, web);
       Seek.show(on ? st.sentence : 0, on ? st.count : 0, size);
@@ -1220,7 +1300,8 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       $("miniBack").disabled = $("miniForward").disabled = true;
       Listen.render();
     },
-    open: function(name){ Site.start({ site:name }); },
+    /* 登録したサイトの最初のページを開く */
+    open: function(top){ Site.start({ top:top }); },
     /* 前に読んでいた話を開いて、続きから聴く */
     resume: function(url, at){ Site.start(Object.assign({ url:url, play:true }, at)); },
     /* 目次で選んだ話を開いて、頭から聴く。サイトを開いていれば、開き直さず同じ画面のまま */
@@ -1228,6 +1309,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       var ask = { url:url, play:true, chapter:0, sentence:0 };
       if(!Site.on){ Site.start(ask); return; }
       Notice.show(""); Follow.reset(); Deck.set(true);
+      ask.hosts = Sites.hosts(ask.url);
       Nv.siteOpen(Prefs.opts(ask)).then(Site.opened, function(){ Notice.show("サイトを開けません"); });
     },
     opened: function(s){
@@ -1238,6 +1320,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       if(!Nv){ Notice.show("アプリで開いてください"); return; }
       Notice.show(""); Sheet.show(""); Adder.open(false);
       Deck.set(ask.play); Screens.listen(); Site.set(true);
+      ask.hosts = Sites.hosts(ask.url);
       Wait.run(Nv.siteOpen(Prefs.opts(ask))).then(Site.opened, function(){ Site.set(false); Screens.shelf(); Notice.show("サイトを開けません"); });
     },
     close: function(){
@@ -1447,9 +1530,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay){di
       Hide.button($("finder"));
       Btn({ into:$("corner"), id:"add", cls:"grow", text:"＋", label:"作品を足す", expanded:false, tap:Adder.toggle });
       Settings.gear($("corner"));
-      Btn({ into:$("sources"), id:"narou", cls:"grow", text:"なろう", tap:function(){ Site.open("narou"); } });
-      Btn({ into:$("sources"), id:"kakuyomu", cls:"grow", text:"カクヨム", tap:function(){ Site.open("kakuyomu"); } });
-      Btn({ into:$("sources"), id:"aozora", cls:"small", text:"青空文庫", expanded:false, tap:function(){ Adder.aozora($("aozoraRow").hidden); } });
+      Sites.build();
       Btn({ into:$("urlRow"), id:"load", text:"読み込む", tap:Adder.load });
       Btn({ into:$("apiRow"), id:"api", text:"使わない", pressed:false, tap:function(){ Narou.set(!Narou.on); } });
       $("url").value = Store.get("nv_url", DEFAULT_URL);

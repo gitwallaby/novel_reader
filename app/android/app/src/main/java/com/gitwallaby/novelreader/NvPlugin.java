@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -407,15 +408,20 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         getActivity().runOnUiThread(r);
     }
 
-    /** site=入口を開く。url=前に読んでいた話を開いて、続きを聴く */
+    /** top=登録したサイトの最初のページを開く。url=前に読んでいた話を開いて、続きを聴く。hosts=開いてよい所 */
     @PluginMethod
     public void siteOpen(final PluginCall call) {
+        JSArray list = call.getArray("hosts", new JSArray());
+        String[] hosts = new String[list.length()];
+        for (int i = 0; i < hosts.length; i++) hosts[i] = list.optString(i, "");
+        SiteView.allow(hosts);
         final String page = SiteView.clean(call.getString("url", ""));
-        if (page.length() > 0 && !SiteView.allowedHost(Uri.parse(page))) {
+        final String top = SiteView.clean(call.getString("top", ""));
+        String first = page.length() > 0 ? page : top;
+        if (!SiteView.allowedHost(Uri.parse(first))) {
             call.reject("サイトを開けません");
             return;
         }
-        final String top = "kakuyomu".equals(call.getString("site", "")) ? "https://kakuyomu.jp/" : "https://syosetu.com/";
         player.pause();
         ui(new Runnable() {
             @Override
