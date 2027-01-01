@@ -210,20 +210,60 @@
     return null;
   }
 
-  /* 読んでいる文が画面の真ん中に来るように動かす(位置を変えるだけで、ページは書き換えない)。
-     low なら、文の下の端を画面の一番下に合わせる(画面より長い文は、頭を上に) */
+  /* その文を画面の真ん中(low なら、下の端を画面の一番下。画面より長い文は、頭を上)に合わせるのに、あとどれだけ動かすか */
   var GAP = 4;
-  function show(win, doc, href, index, low) {
+  function away(win, doc, href, index, low) {
     var r = locate(doc, href, index);
-    if (!r) return false;
+    if (!r) return null;
     var box = r.getBoundingClientRect();
-    if (!box.height) return false;
-    var calm = win.matchMedia && win.matchMedia("(prefers-reduced-motion:reduce)").matches;
+    if (!box.height) return null;
     var inner = scroller(win, doc, r), top = 0, bottom = win.innerHeight;
     if (inner) { var f = inner.getBoundingClientRect(); top = f.top; bottom = f.bottom; }
-    var by = !low ? (box.top + box.bottom - top - bottom) / 2 : box.height > bottom - top - GAP ? box.top - top : box.bottom - bottom + GAP;
-    (inner || win).scrollBy({ top: by, behavior: calm ? "auto" : "smooth" });
+    return { inner: inner, by: !low ? (box.top + box.bottom - top - bottom) / 2 : box.height > bottom - top - GAP ? box.top - top : box.bottom - bottom + GAP };
+  }
+
+  /* 読んでいる文が画面の真ん中(low なら一番下)に来るように動かす(位置を変えるだけで、ページは書き換えない) */
+  function show(win, doc, href, index, low) {
+    var a = away(win, doc, href, index, low);
+    if (!a) return false;
+    var calm = win.matchMedia && win.matchMedia("(prefers-reduced-motion:reduce)").matches;
+    (a.inner || win).scrollBy({ top: a.by, behavior: calm ? "auto" : "smooth" });
     return true;
+  }
+
+  /* 画面の上に貼り付いている帯(サイトの見出しなど)の下の端。無ければ 0 */
+  function ceiling(win, doc) {
+    var y = 0;
+    for (var i = 0; i < 4; i++) {
+      var e = doc.elementFromPoint(win.innerWidth / 2, y + 1), stuck = null;
+      for (; e && e !== doc.body && e !== doc.documentElement; e = e.parentElement) {
+        if (/^(fixed|sticky)$/.test(win.getComputedStyle(e).position)) stuck = e;
+      }
+      var b = stuck ? stuck.getBoundingClientRect().bottom : 0;
+      if (b <= y || b > win.innerHeight / 2) break;
+      y = b;
+    }
+    return y;
+  }
+
+  /* 手で動かしてずれているときに、読み始める文。画面の上の端に見えている文の、次の文。
+     index=いま読んでいる文(このページを読んでいなければ -1)。まだ合っている(動きが SLACK より小さい)なら -1 */
+  var SLACK = 44;
+  function seen(win, doc, href, index, low) {
+    var s = site(href), now = index < 0 ? null : away(win, doc, href, index, low);
+    if (!s || (now && Math.abs(now.by) < SLACK)) return -1;
+    var top = ceiling(win, doc), last = -1;
+    var found = walkSentences(doc, s, function (i, range) {
+      var r = range(), box = r && r.getBoundingClientRect();
+      if (!box || !box.height) return;
+      if (last < 0) { var inner = scroller(win, doc, r); if (inner) top = Math.max(top, inner.getBoundingClientRect().top); }
+      last = i;
+      /* 話の頭が丸ごと見えているときは、頭から */
+      if (box.bottom > top + 1) return [i, !i && box.top >= top];
+    });
+    if (!found) return last;
+    if (found[1]) return 0;
+    return locate(doc, href, found[0] + 1) ? found[0] + 1 : found[0];
   }
 
   /* 画面の(fx, fy)(左上が0、右下が1)にある文の番号。本文の字の上でなければ -1。
@@ -325,7 +365,7 @@
     return s ? s.contents(doc, href) : nothing();
   }
 
-  var api = { read: read, next: next, prev: prev, show: show, at: at, contents: contents };
+  var api = { read: read, next: next, prev: prev, show: show, seen: seen, at: at, contents: contents };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NvSite = api;
 })(typeof window !== "undefined" ? window : this);

@@ -508,6 +508,18 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         call.resolve();
     }
 
+    /** 戻ったのを取り消す(進む) */
+    @PluginMethod
+    public void siteForward(PluginCall call) {
+        ui(new Runnable() {
+            @Override
+            public void run() {
+                if (site != null) site.forward();
+            }
+        });
+        call.resolve();
+    }
+
     @PluginMethod
     public void siteClose(PluginCall call) {
         player.pause();
@@ -520,7 +532,10 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
         call.resolve(state());
     }
 
-    /** いま表示している話を読み上げる。同じ話なら続きから */
+    /**
+     * いま表示している話を読み上げる。同じ話なら続きから。
+     * seen=手で動かしてある。画面の上の端に見えている文の次の文から(at=いまの文。まだ合っていれば続きから)
+     */
     @PluginMethod
     public void sitePlay(final PluginCall call) {
         askNotifOnce();
@@ -533,14 +548,22 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
                 }
                 site.read(new SiteView.Got() {
                     @Override
-                    public void got(Book b) {
-                        if (b == null) {
+                    public void got(final Book b) {
+                        if (b == null || site == null) {
                             call.reject("取れない");
                             return;
                         }
-                        start(call, b, false);
-                        player.play();
-                        call.resolve(state());
+                        SiteView.Found from = new SiteView.Found() {
+                            @Override
+                            public void found(int sentence) {
+                                start(call, b, false);
+                                if (sentence >= 0) player.jump(0, sentence, true);
+                                player.play();
+                                call.resolve(state());
+                            }
+                        };
+                        if (on(call, "seen")) site.seen(call.getInt("at", -1), on(call, "low"), from);
+                        else from.found(-1);
                     }
                 });
             }
@@ -568,10 +591,11 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     }
 
     @Override
-    public void onPage(String url, boolean canBack) {
+    public void onPage(String url, boolean canBack, boolean canForward) {
         JSObject o = new JSObject();
         o.put("url", url);
         o.put("canBack", canBack);
+        o.put("canForward", canForward);
         notifyListeners("site", o);
     }
 

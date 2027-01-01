@@ -27,7 +27,7 @@ import androidx.core.content.ContextCompat;
 final class SiteView {
     interface Listener {
         /** ページが開き終わった */
-        void onPage(String url, boolean canBack);
+        void onPage(String url, boolean canBack, boolean canForward);
 
         /** 戻るボタンで、これ以上戻れない */
         void onLeave();
@@ -42,6 +42,11 @@ final class SiteView {
     /** 取り出しの結果。取れないときは null */
     interface Got {
         void got(Book book);
+    }
+
+    /** 文の番号の答え。無ければ -1 */
+    interface Found {
+        void found(int sentence);
     }
 
     private final AppCompatActivity activity;
@@ -153,12 +158,12 @@ final class SiteView {
             @Override
             public void onPageFinished(WebView view, String url) {
                 await(SiteWait.PAGE, false);
-                listener.onPage(clean(url), view.canGoBack());
+                listener.onPage(clean(url), view.canGoBack(), view.canGoForward());
             }
 
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-                listener.onPage(clean(url), view.canGoBack());
+                listener.onPage(clean(url), view.canGoBack(), view.canGoForward());
             }
 
             @Override
@@ -191,7 +196,7 @@ final class SiteView {
         Uri now = web.getUrl() == null ? null : Uri.parse(web.getUrl());
         String want = Uri.parse(url).getHost();
         if (now == null || now.getHost() == null || !now.getHost().endsWith(want)) load(url);
-        else listener.onPage(clean(web.getUrl()), web.canGoBack());
+        else listener.onPage(clean(web.getUrl()), web.canGoBack(), web.canGoForward());
     }
 
     /** 前に読んでいた話のページを開いて、本文を取り出す */
@@ -199,7 +204,7 @@ final class SiteView {
         appear(hidden);
         await(SiteWait.OPEN, true);
         if (!showing(url)) load(url);
-        else listener.onPage(url, web.canGoBack());
+        else listener.onPage(url, web.canGoBack(), web.canGoForward());
         opener.read(url, new Got() {
             @Override
             public void got(Book book) {
@@ -275,6 +280,11 @@ final class SiteView {
         if (web != null && web.canGoBack()) web.goBack();
     }
 
+    /** 戻ったのを取り消す */
+    void forward() {
+        if (web != null && web.canGoForward()) web.goForward();
+    }
+
     String url() {
         return web == null ? "" : clean(web.getUrl());
     }
@@ -341,19 +351,33 @@ final class SiteView {
     private void pick(float fx, float fy) {
         if (!visible() || cover.getVisibility() == View.VISIBLE) return;
         final String page = url();
-        script.at(web, fx, fy, new ValueCallback<String>() {
+        script.at(web, fx, fy, number(new Found() {
+            @Override
+            public void found(int sentence) {
+                if (sentence >= 0 && showing(page)) listener.onTap(page, sentence);
+            }
+        }));
+    }
+
+    /** 手で動かしてずれているときに、読み始める文。now=いまの文(表示中のページを読んでいなければ -1) */
+    void seen(int now, boolean low, Found found) {
+        if (!visible()) found.found(-1);
+        else script.seen(web, now, low, number(found));
+    }
+
+    private static ValueCallback<String> number(final Found found) {
+        return new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
-                int sentence;
+                int n;
                 try {
-                    sentence = Integer.parseInt(value);
+                    n = Integer.parseInt(value);
                 } catch (NumberFormatException e) {
-                    return;
+                    n = -1;
                 }
-                if (sentence < 0 || !showing(page)) return;
-                listener.onTap(page, sentence);
+                found.found(n);
             }
-        });
+        };
     }
 
     /** 読んでいる文を画面の真ん中(low なら一番下)へ。読んでいる話のページを開いているときだけ */

@@ -71,6 +71,11 @@ final class SiteScript {
         run(web, "module.exports.show(window,document,location.href," + sentence + "," + low + ")", null);
     }
 
+    /** 手で動かしてずれているときに読み始める文の番号。index=いまの文(無ければ -1)。ずれていなければ "-1" */
+    void seen(WebView web, int index, boolean low, ValueCallback<String> cb) {
+        run(web, "module.exports.seen(window,document,location.href," + index + "," + low + ")", cb);
+    }
+
     /** 画面の(fx, fy)にある文の番号。本文の字の上でなければ "-1" */
     void at(WebView web, float fx, float fy, ValueCallback<String> cb) {
         run(web, "module.exports.at(window,document,location.href," + fx + "," + fy + ")", cb);
