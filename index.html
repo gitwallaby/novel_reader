@@ -96,7 +96,7 @@ body:not(.nv-site) #siteInfo{display:none}
 #tocNow:empty{display:none}
 #tocNum{flex:0 0 5.5em;width:5.5em}
 #tocWord{width:0}
-/* 再生の窓と、画面の一番上の段。小さい形(読む)と大きい形(聴く。body.nv-big)がある。
+/* 再生の窓と、画面の一番上の段。小さい形(畳んだ窓)と大きい形(開いた窓。body.nv-big)がある。
    --base=大きい形の『目次』の段の高さ。『前』『▲▲』『次』はその1.5倍、『再生』と『▼▼』は2倍(どちらの形も同じ)。
    --row=道具の段と一番上の段、--slide=位置の棒 の高さ。間隔はどこも --s1、同じ段のボタンは同じ幅 */
 body{--base:var(--tap);--row:var(--short);--slide:24px}
@@ -104,7 +104,7 @@ body.nv-big{--row:var(--base);--slide:32px}
 #miniTop,#mini{gap:var(--s1);padding:var(--s1) var(--s2)}
 #miniTop{background:var(--panel)}
 #miniTop button,#mini button{min-height:var(--row);padding:0}
-#miniBack,#miniForward,#miniPrev,#miniNext,#read,#listen{color:var(--fg)}
+#miniBack,#miniForward,#miniPrev,#miniNext{color:var(--fg)}
 #miniPrevs button,#miniRow button{font-weight:700;font-size:var(--f3);border-radius:var(--r2)}
 #miniPrevs button{min-height:calc(var(--base)*1.5)}
 #miniRow button{min-height:calc(var(--base)*2)}
@@ -224,7 +224,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
 <script>
 (function(){
   "use strict";
-  var VER = "202701021045";
+  var VER = "202701021722";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
 
@@ -265,21 +265,6 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     /* 再生(三角)と、再生中の一時停止(2本の縦棒) */
     play: function(){ return Icon.solid("M5 2.5 21 12 5 21.5z"); },
     pause: function(){ return Icon.solid("M5 3h5v18H5zM14 3h5v18h-5z"); },
-    /* 聴く: ヘッドホン */
-    headphones: function(){
-      var s = Icon.line("M4 15v-3a8 8 0 0 1 16 0v3");
-      Icon.add(s, "path", { d:"M2.5 13.5H8V21H5a2.5 2.5 0 0 1-2.5-2.5zM21.5 13.5H16V21h3a2.5 2.5 0 0 0 2.5-2.5z", fill:"currentColor" });
-      return s;
-    },
-    /* 読む: いすに座って本を読んでいる人を横から見た図(辞書の絵と紛れないように) */
-    reader: function(){
-      var s = Icon.line("M2 11v11.5"), pen = function(d, w){ Icon.add(s, "path", { d:d, fill:"none", stroke:"currentColor", "stroke-width":w, "stroke-linecap":"round", "stroke-linejoin":"round" }); };
-      Icon.add(s, "circle", { cx:7.5, cy:4, r:3.2, fill:"currentColor" });
-      pen("M7 9.8 5.2 17H13l1.5 5.5", 3.4);
-      pen("M7.5 10.5 10.5 14l3.5-1.5", 2.4);
-      pen("M12.5 7.5l4 5.3 6.3-3.6", 3);
-      return s;
-    },
     /* 前の文(▲▲)と次の文(▼▼)。三角を縦に2つ重ねる */
     prev: function(){ return Icon.solid("M12 2 22 11.5H2zM12 12.5 22 22H2z"); },
     next: function(){ return Icon.solid("M2 2h20L12 11.5zM2 12.5h20L12 22z"); },
@@ -412,7 +397,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     }
   };
 
-  /* ===== part:Deck(再生の窓と、画面の一番上の段。小さい形=読む、大きい形=聴く。大きい形では、読んでいる文が窓のすぐ上に来て、続きは窓に隠れる) ===== */
+  /* ===== part:Deck(再生の窓と、画面の一番上の段。小さい形=畳んだ窓、大きい形=開いた窓。大きい形では、読んでいる文が窓のすぐ上に来て、続きは窓に隠れる) ===== */
   var Deck = {
     big: false, timer: 0,
     set: function(on){
@@ -428,7 +413,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       clearTimeout(Deck.timer);
       Deck.timer = setTimeout(function(){ if(!Follow.off) Follow.back(); }, 250);
     },
-    /* 『聴く』: 大きい形にして、止まっていれば読み始める */
+    /* 『開く』: 大きい形にして、止まっていれば読み始める */
     listen: function(){
       if(!Session.st.playing) Controls.play();
       Deck.set(true);
@@ -440,7 +425,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       /* 止めたまま、となりの話を待っている間 */
       b.disabled = !!st.waiting && !on;
     },
-    /* 上から: 一番上の段 / (ページ) / 前・▲▲・次(聴くだけ) / 道具の段 / 位置の棒 / 再生(聴くだけ) / ▼▼ */
+    /* 上から: 一番上の段 / (ページ) / 前・▲▲・次(開いた窓だけ) / 道具の段 / 位置の棒 / 再生(開いた窓だけ) / ▼▼ */
     build: function(){
       var top = $("miniTop"), tools = $("miniTools"), prevs = $("miniPrevs"), row = $("miniRow");
       Btn({ into:top, id:"miniHome", text:"本棚", tap:Screens.shelf });
@@ -448,8 +433,8 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       Btn({ into:top, id:"miniForward", cls:"icon", label:"戻る前のページへ進む", disabled:true, inside:[Icon.forward()], tap:function(){ if(Nv) Nv.siteForward(); } });
       Settings.gear(top, "gearTop");
       Btn({ into:tools, id:"toc", text:"目次", disabled:true, tap:Toc.open });
-      Btn({ into:tools, id:"read", cls:"icon", label:"読む", inside:[Icon.reader()], tap:function(){ Deck.set(false); } });
-      Btn({ into:tools, id:"listen", cls:"icon", label:"聴く", inside:[Icon.headphones()], tap:Deck.listen });
+      Btn({ into:tools, id:"read", text:"畳む", tap:function(){ Deck.set(false); } });
+      Btn({ into:tools, id:"listen", text:"開く", tap:Deck.listen });
       Btn({ into:tools, id:"miniDict", text:"📖", label:"読み方の辞書", tap:Dict.fromWindow });
       Hide.button(tools);
       Btn({ into:tools, id:"miniHere", text:"現在地へ", label:"いま読んでいる所へ戻る", disabled:true, tap:Follow.back });
