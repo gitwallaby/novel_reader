@@ -97,20 +97,23 @@ body:not(.nv-site) #siteInfo{display:none}
 #tocNum{flex:0 0 5.5em;width:5.5em}
 #tocWord{width:0}
 /* 再生の窓と、画面の一番上の段。小さい形(読む)と大きい形(聴く。body.nv-big)がある。
-   --row=ふつうの段、--bar3=下の3段、--slide=位置の棒 の高さ。間隔はどこも --s1、同じ段のボタンは同じ幅 */
-body{--row:var(--short);--bar3:36px;--slide:24px}
-body.nv-big{--row:var(--tap);--bar3:clamp(48px,7.5vh,72px);--slide:32px}
+   --base=大きい形の『目次』の段の高さ。『前』『▲▲』『次』はその1.5倍、『再生』と『▼▼』は2倍(どちらの形も同じ)。
+   --row=道具の段と一番上の段、--slide=位置の棒 の高さ。間隔はどこも --s1、同じ段のボタンは同じ幅 */
+body{--base:var(--tap);--row:var(--short);--slide:24px}
+body.nv-big{--row:var(--base);--slide:32px}
 #miniTop,#mini{gap:var(--s1);padding:var(--s1) var(--s2)}
 #miniTop{background:var(--panel)}
 #miniTop button,#mini button{min-height:var(--row);padding:0}
 #miniBack,#miniForward,#miniPrev,#miniNext,#read,#listen{color:var(--fg)}
-#miniRow button{min-height:var(--bar3);font-weight:700;border-radius:var(--r2)}
+#miniPrevs button,#miniRow button{font-weight:700;font-size:var(--f3);border-radius:var(--r2)}
+#miniPrevs button{min-height:calc(var(--base)*1.5)}
+#miniRow button{min-height:calc(var(--base)*2)}
+#miniPrevs svg{width:32px;height:32px}
+#miniRow svg{width:44px;height:44px}
 .even{align-items:stretch}
 .even>button{flex:1 1 0;min-width:0}
 #seek{min-height:var(--slide)}
-body:not(.nv-big) #read,body:not(.nv-big) #miniDict,body:not(.nv-big) #miniPlay,body.nv-big #listen{display:none}
-/* 『◀◀』と『前』は、押し間違えないように少し離す */
-#miniPrevs{gap:var(--s3)}
+body:not(.nv-big) #read,body:not(.nv-big) #miniDict,body:not(.nv-big) #miniPlay,body:not(.nv-big) #miniPrevs,body.nv-big #listen{display:none}
 /* 位置の数は、棒を動かしている間だけ、棒の上に出す */
 #miniSeek{position:relative}
 #pos{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);z-index:1;padding:var(--s1) var(--s3);border-radius:var(--r1);background:var(--soft);color:var(--fg);font-size:var(--f2);white-space:nowrap}
@@ -124,13 +127,12 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
 /* 作品を足す欄 */
 #adder{max-height:60vh;overflow:auto}
 #siteForm input{width:100%}
-@media (max-height:620px){.bottom{gap:0;padding-top:0;padding-bottom:0}.top{padding-top:var(--s1);padding-bottom:var(--s1)}button.main{min-height:var(--tap)}body.nv-big{--bar3:48px}.dial>span{line-height:1}}
+@media (max-height:620px){.bottom{gap:0;padding-top:0;padding-bottom:0}.top{padding-top:var(--s1);padding-bottom:var(--s1)}button.main{min-height:var(--tap)}body.nv-big{--slide:24px}.dial>span{line-height:1}}
 /* 横向き: 窓を左右に分けて、文の場所を残す */
 @media (orientation:landscape) and (max-height:480px){
   body[data-screen="listen"] #mini{flex-direction:row;align-items:stretch;column-gap:var(--s3)}
   #mini>.stack{flex:1;min-width:0;justify-content:space-between}
   body:not(.nv-big) #miniRow button{flex:1}
-  body.nv-big{--bar3:var(--tap)}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -212,9 +214,9 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
 </footer>
 <footer id="mini" class="box bottom" data-on="listen" aria-label="再生">
   <div class="stack">
+    <div id="miniPrevs" class="row even"></div>
     <div id="miniTools" class="row even"></div>
     <div id="miniSeek" class="row"><input id="seek" class="grow" type="range" min="0" max="0" step="1" value="0" aria-label="話の中の位置" disabled><span id="pos"></span></div>
-    <div id="miniPrevs" class="row even"></div>
   </div>
   <div id="miniRow" class="stack"></div>
 </footer>
@@ -222,7 +224,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
 <script>
 (function(){
   "use strict";
-  var VER = "202701011642";
+  var VER = "202701021045";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
 
@@ -260,23 +262,27 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     /* 線の絵 */
     line: function(d){ var s = Icon.box(); Icon.add(s, "path", { d:d, fill:"none", stroke:"currentColor", "stroke-width":2.6, "stroke-linecap":"round", "stroke-linejoin":"round" }); return s; },
     box: function(){ var s = document.createElementNS(Icon.NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); return s; },
-    /* 再生と一時停止(三角と2本の縦棒) */
-    playPause: function(){ return Icon.solid("M1.5 4 12.5 12 1.5 20zM14 4h3.5v16H14zM19.5 4H23v16h-3.5z"); },
+    /* 再生(三角)と、再生中の一時停止(2本の縦棒) */
+    play: function(){ return Icon.solid("M5 2.5 21 12 5 21.5z"); },
+    pause: function(){ return Icon.solid("M5 3h5v18H5zM14 3h5v18h-5z"); },
     /* 聴く: ヘッドホン */
     headphones: function(){
       var s = Icon.line("M4 15v-3a8 8 0 0 1 16 0v3");
       Icon.add(s, "path", { d:"M2.5 13.5H8V21H5a2.5 2.5 0 0 1-2.5-2.5zM21.5 13.5H16V21h3a2.5 2.5 0 0 0 2.5-2.5z", fill:"currentColor" });
       return s;
     },
-    /* 読む: 本を開いて読んでいる人 */
+    /* 読む: いすに座って本を読んでいる人を横から見た図(辞書の絵と紛れないように) */
     reader: function(){
-      var s = Icon.box();
-      Icon.add(s, "circle", { cx:12, cy:5, r:3.6, fill:"currentColor" });
-      Icon.add(s, "path", { d:"M2 11.5c4-.5 7.5.5 10 2.7 2.5-2.2 6-3.2 10-2.7V20c-4-.5-7.5.3-10 2.5C9.5 20.3 6 19.5 2 20zM12 14.2v8.3", fill:"none", stroke:"currentColor", "stroke-width":2, "stroke-linejoin":"round", "stroke-linecap":"round" });
+      var s = Icon.line("M2 11v11.5"), pen = function(d, w){ Icon.add(s, "path", { d:d, fill:"none", stroke:"currentColor", "stroke-width":w, "stroke-linecap":"round", "stroke-linejoin":"round" }); };
+      Icon.add(s, "circle", { cx:7.5, cy:4, r:3.2, fill:"currentColor" });
+      pen("M7 9.8 5.2 17H13l1.5 5.5", 3.4);
+      pen("M7.5 10.5 10.5 14l3.5-1.5", 2.4);
+      pen("M12.5 7.5l4 5.3 6.3-3.6", 3);
       return s;
     },
-    prev: function(){ return Icon.solid("M12 5v14L1.5 12zM22.5 5v14L12 12z"); },
-    next: function(){ return Icon.solid("M1.5 5 12 12 1.5 19zM12 5l10.5 7L12 19z"); },
+    /* 前の文(▲▲)と次の文(▼▼)。三角を縦に2つ重ねる */
+    prev: function(){ return Icon.solid("M12 2 22 11.5H2zM12 12.5 22 22H2z"); },
+    next: function(){ return Icon.solid("M2 2h20L12 11.5zM2 12.5h20L12 22z"); },
     back: function(){ return Icon.line("M19 4v10H5M10 9l-5 5 5 5"); },
     forward: function(){ return Icon.line("M5 4v10h14M14 9l5 5-5 5"); },
     /* 設定マーク(歯車) */
@@ -428,12 +434,13 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       Deck.set(true);
     },
     paint: function(st){
-      var b = $("miniPlay"), on = !!st.playing;
-      b.setAttribute("aria-label", on ? "一時停止" : "再生");
+      var b = $("miniPlay"), on = !!st.playing, mark = on ? "一時停止" : "再生";
+      /* 止まっていれば三角、鳴っていれば2本の棒 */
+      if(b.getAttribute("aria-label") !== mark){ b.setAttribute("aria-label", mark); b.replaceChild(on ? Icon.pause() : Icon.play(), b.firstChild); }
       /* 止めたまま、となりの話を待っている間 */
       b.disabled = !!st.waiting && !on;
     },
-    /* 上から: 一番上の段 / (ページ) / 道具の段 / 位置の棒 / 前の段 / 次・再生(聴くだけ)・次の文(1段に1つ) */
+    /* 上から: 一番上の段 / (ページ) / 前・▲▲・次(聴くだけ) / 道具の段 / 位置の棒 / 再生(聴くだけ) / ▼▼ */
     build: function(){
       var top = $("miniTop"), tools = $("miniTools"), prevs = $("miniPrevs"), row = $("miniRow");
       Btn({ into:top, id:"miniHome", text:"本棚", tap:Screens.shelf });
@@ -446,10 +453,10 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       Btn({ into:tools, id:"miniDict", text:"📖", label:"読み方の辞書", tap:Dict.fromWindow });
       Hide.button(tools);
       Btn({ into:tools, id:"miniHere", text:"現在地へ", label:"いま読んでいる所へ戻る", disabled:true, tap:Follow.back });
-      Btn({ into:prevs, id:"miniPrev", cls:"icon", label:"前の文", disabled:true, inside:[Icon.prev()], tap:function(){ Controls.sentence(-1); } });
       Btn({ into:prevs, id:"miniPrevChapter", text:"前", label:"前の話", disabled:true, tap:function(){ Controls.chapter(-1); } });
-      Btn({ into:row, id:"miniNextChapter", wide:true, text:"次", label:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
-      Btn({ into:row, id:"miniPlay", cls:"icon accent", wide:true, label:"再生", inside:[Icon.playPause()], tap:Controls.play });
+      Btn({ into:prevs, id:"miniPrev", cls:"icon", label:"前の文", disabled:true, inside:[Icon.prev()], tap:function(){ Controls.sentence(-1); } });
+      Btn({ into:prevs, id:"miniNextChapter", text:"次", label:"次の話", disabled:true, tap:function(){ Controls.chapter(1); } });
+      Btn({ into:row, id:"miniPlay", cls:"icon accent", wide:true, label:"再生", inside:[Icon.play()], tap:Controls.play });
       Btn({ into:row, id:"miniNext", cls:"icon", wide:true, label:"次の文", disabled:true, inside:[Icon.next()], tap:function(){ Controls.sentence(1); } });
     }
   };
