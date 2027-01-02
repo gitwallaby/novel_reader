@@ -157,7 +157,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     <div id="voiceRow" class="row"></div>
     <label>眠るまで <select id="sleep"></select></label>
   </div>
-  <h2 id="outsHead">出力先</h2>
+  <h2>出力先</h2>
   <div id="outs" class="stack" aria-label="出力先"></div>
   <h2>読み上げ</h2>
   <label id="talkRow">会話の声を高くする </label>
@@ -224,7 +224,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
 <script>
 (function(){
   "use strict";
-  var VER = "202701021722";
+  var VER = "202701022224";
   var DEFAULT_URL = "https://www.aozora.gr.jp/cards/000148/files/773_14560.html";
   var Nv = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Nv) || null;
 
@@ -466,7 +466,12 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
   /* ===== part:Notice(お知らせの行) ===== */
   var Notice = {
     REASON: { no_output:"鳴らせる出力先がありません", route:"出力先が変わったので止めました", tts:"端末の読み上げを使えません", focus:"ほかの音を使っているので始められません", web:"次の話を開けません", sleep:"タイマーで止めました" },
-    show: function(t){ Ui.write("msg", t); }
+    /* 鳴らせる出力先が無い知らせは、しばらく出して消す */
+    BRIEF: 3000, timer: 0,
+    show: function(t){
+      clearTimeout(Notice.timer); Ui.write("msg", t);
+      if(t === Notice.REASON.no_output) Notice.timer = setTimeout(function(){ Ui.write("msg", ""); }, Notice.BRIEF);
+    }
   };
 
   /* ===== part:Item(本棚・履歴の1件。題名を出さない間は、番号と話数だけ) ===== */
@@ -687,7 +692,6 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       if(!s.playing) Site.shown = "";
       if(changed){
         Notice.show(s.playing ? "" : (Notice.REASON[s.reason] || ""));
-        if(!s.playing && s.reason === "no_output"){ Sheet.show("settings"); Outputs.refresh(); Settings.toOutputs(); }
         if(Screens.now === "shelf") Shelf.refresh();
       }
       if(s.playing && !was) Undo.back(Num.id(s.key));
@@ -764,8 +768,8 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     },
     set: function(off){ Follow.off = off; $("miniHere").disabled = !off; },
     /* 手で動かした */
-    away: function(){ Follow.moved = true; if(Follow.can()) Follow.set(true); },
-    reset: function(){ Follow.moved = false; Follow.set(false); },
+    away: function(){ Follow.moved = true; if(Follow.can()) Follow.set(true); Listen.steps(); },
+    reset: function(){ Follow.moved = false; Follow.set(false); Listen.steps(); },
     back: function(){
       Follow.reset();
       Lines.follow(false);
@@ -863,9 +867,7 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       Nap.show(st);
       var on = Listen.here(st, web);
       Seek.show(on ? st.sentence : 0, on ? st.count : 0, size);
-      /* サイトの話の端では、となりの話へ移れる */
-      $("miniPrev").disabled = !on || (!web && !st.chapter && !st.sentence);
-      $("miniNext").disabled = !on || (!web && st.chapter >= st.chapters - 1 && st.sentence >= st.count - 1);
+      Listen.steps();
       $("miniPrevChapter").disabled = web ? !Site.on : !(Site.on || (st.count && (st.chapter > 0 || st.sentence > 0)));
       $("miniNextChapter").disabled = web ? !Site.on : !(Site.on || st.chapter < st.chapters - 1);
       Listen.names(st, web);
@@ -874,6 +876,12 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       Lines.render();
       Site.follow(st);
       if(Screens.now === "shelf") Go.render();
+    },
+    /* 『前の文』『次の文』が押せるか。サイトの話の端では、となりの話へ移れる。手で動かしたときは、見えている所が基準なので端でも押せる */
+    steps: function(){
+      var st = Session.st, web = Session.isWeb(st.key), on = Listen.here(st, web), free = web || Follow.moved;
+      $("miniPrev").disabled = !on || (!free && !st.chapter && !st.sentence);
+      $("miniNext").disabled = !on || (!free && st.chapter >= st.chapters - 1 && st.sentence >= st.count - 1);
     },
     /* 位置の棒や『次の文』で動かせるか。サイトを開いている間は、読み上げている話か、そのページを開いているときだけ */
     here: function(st, web){ return !!st.count && (!Site.on || (web && (!!st.playing || st.key === "web:" + Site.pageUrl))); },
@@ -1026,7 +1034,6 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     },
     on: function(){ return ["settings", "voices", "dict"].some(Sheet.isOpen); },
     gear: function(into, id){ return Btn({ into:into, id:id, cls:"gear icon", label:"設定", expanded:false, inside:[Icon.gear()], tap:Settings.toggle }); },
-    toOutputs: function(){ var box = $("settings"); box.scrollTop += $("outsHead").getBoundingClientRect().top - box.getBoundingClientRect().top; },
     /* オン・オフの切り替えボタン */
     onOff: function(row, id, name, key, after){
       var b = Btn({ into:$(row), id:id, text:"", pressed:false, tap:function(){ paint(!Prefs[name]); Session.call("options", Prefs.opts()); } });
@@ -1335,6 +1342,12 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
       if(!Follow.moved){ Site.play(); return; }
       Site.play({ seen:true, at:at, low:Deck.big });
     },
+    /* 手で動かしているときの『前の文』『次の文』。基準の文は、▶と同じくアプリ本体の sitePlay が決める */
+    stepSeen: function(dir){
+      Notice.show("");
+      Nv.sitePlay(Prefs.opts({ seen:true, at:Session.st.sentence, low:Deck.big, step:dir }))
+        .then(function(s){ Follow.reset(); Site.shown = ""; Session.apply(s); }, Site.fail);
+    },
     /* 読めないページでは、ページを見られる小さい形に戻す */
     fail: function(){ Deck.set(false); Notice.show("このページの本文を取れません"); },
     /* 表示しているページが変わった知らせ */
@@ -1514,8 +1527,15 @@ body.nv-sheet #mini>.stack:first-child,body.nv-sheet #miniRow>:not(#miniPlay),bo
     },
     /* 『次の話』『前の話』。移った先を追いかける */
     chapter: function(dir){ Follow.back(); Session.call("chapter", { dir:dir }); },
-    /* 『次の文』『前の文』。1文ずつ。話の端では、となりの話へ */
-    sentence: function(dir){ Session.call("sentence", { dir:dir }); },
+    /* 『次の文』『前の文』。1文ずつ。話の端では、となりの話へ。
+       手で動かしてずれているときは、▶と同じ基準の文から1つ戻る/進む(止まっていれば鳴り出さない) */
+    sentence: function(dir){
+      if(Site.on && Follow.off){ Site.stepSeen(dir); return; }
+      var from = Lines.seen();
+      if(from < 0){ Follow.back(); Session.call("sentence", { dir:dir }); return; }
+      Follow.reset();
+      Session.call("sentence", { dir:dir, from:from }).then(function(){ Lines.follow(false); });
+    },
     build: function(){
       Shelf.build();
       Titles.build();

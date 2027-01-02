@@ -298,7 +298,7 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     /** 次の文(dir=1)・前の文(dir=-1)を1つだけ */
     @PluginMethod
     public void sentence(PluginCall call) {
-        player.sentence(call.getInt("dir", 1));
+        player.sentence(call.getInt("dir", 1), call.getInt("from", -1));
         call.resolve(state());
     }
 
@@ -541,10 +541,12 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
     /**
      * いま表示している話を読み上げる。同じ話なら続きから。
      * seen=手で動かしてある。画面の上の端に見えている文の次の文から(at=いまの文。まだ合っていれば続きから)
+     * step=『前の文』『次の文』。同じ基準の文から1つ戻る・進む(鳴り出しはしない)
      */
     @PluginMethod
     public void sitePlay(final PluginCall call) {
-        askNotifOnce();
+        final int step = call.getInt("step", 0);
+        if (step == 0) askNotifOnce();
         ui(new Runnable() {
             @Override
             public void run() {
@@ -563,8 +565,12 @@ public class NvPlugin extends Plugin implements Player.Listener, SiteView.Listen
                             @Override
                             public void found(int sentence) {
                                 start(call, b, false);
-                                if (sentence >= 0) player.jump(0, sentence, true);
-                                player.play();
+                                if (step != 0) {
+                                    player.sentence(step, sentence);
+                                } else {
+                                    if (sentence >= 0) player.jump(0, sentence, true);
+                                    player.play();
+                                }
                                 call.resolve(state());
                             }
                         };

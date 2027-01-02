@@ -70,6 +70,21 @@ final class Moves {
         }
     }
 
+    /** from=画面を手で動かしたときの基準の文(-1 なら いまの文)。そこから1つ進む・戻る */
+    void sentence(int dir, int from) {
+        Book book = host.book();
+        if (book == null) return;
+        if (from >= 0) {
+            int to = from + (dir > 0 ? 1 : -1);
+            if (to >= 0 && to < book.sentenceCount()) {
+                jump(book.chapter, to);
+                return;
+            }
+            jump(book.chapter, from);
+        }
+        sentence(dir);
+    }
+
     /** 次の話(dir>0)・前の話(dir<0) */
     void chapter(int dir) {
         Book book = host.book();

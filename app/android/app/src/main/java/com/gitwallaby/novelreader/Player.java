@@ -360,6 +360,11 @@ final class Player implements Reading.Host, Audition.Host, Moves.Host {
         moves.sentence(dir);
     }
 
+    /** from=見えている所の基準の文(-1 なら いまの文)から、次の文・前の文 */
+    synchronized void sentence(int dir, int from) {
+        moves.sentence(dir, from);
+    }
+
     /** 次の話(dir>0)・前の話(dir<0) */
     synchronized void chapter(int dir) {
         moves.chapter(dir);
